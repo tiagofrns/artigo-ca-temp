@@ -1,0 +1,622 @@
+(() => {
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('rehearsal-data').textContent);
+const video=$('video'), ritmo=$('ritmo'), record=$('record'), hold=$('hold'), stop=$('stop');
+const parts=data.parts, base=data.partSeconds, total=data.totalSeconds;
+const scenes=parts.flatMap(p=>p.scenes);
+const pad=n=>String(n).padStart(2,'0');
+const clock=sec=>{const s=Math.floor(Math.max(0,sec)+.0001);return pad(Math.floor(s/60))+':'+pad(s%60)};
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+let duration=400, part=0, playing=0, prev=-1, busy='load', rec=null, frame=0, exporter=null, downloadURL='';
+let storage=null, slots=[null,null,null], urls=[];
+const cache=new Map();
+const toReal=sec=>sec*duration/base;
+const slotKey=i=>duration+'-'+i;
+const label=i=>data.speakers[i];
+const range=i=>clock(i*duration)+' – '+clock((i+1)*duration);
+const trackName=i=>'CBDC-'+duration*3/60+'min-'+(i+1)+'-'+label(i).replaceAll(' ','-');
+const say=(s,cl='')=>{$('status').textContent=s;$('status').className=cl};
+function message(s='',error=false){
+  $('message').hidden=!s;
+  $('message').textContent=s;
+  $('message').className=error?'error':'';
+}
+function controls(){
+  const lock=!!busy;
+  $('folder').disabled=lock;$('invite').disabled=lock;
+  [ritmo,$('scene-select'),$('prev'),$('next'),$('pause-toggle'),...document.querySelectorAll('.part-button,.actions button,.scene-button')].forEach(b=>b.disabled=lock);
+  record.disabled=lock;
+  $('export').disabled=lock||slots.some(s=>!s);
+  document.querySelectorAll('.voice audio').forEach(el=>{
+    el.inert=lock;
+    if(lock) el.pause();
+  });
+  $('play').disabled=!!rec||busy==='load';
+  $('position').disabled=!!rec||busy==='load';
+  document.body.classList.toggle('gravando',!!rec);
+  const getting=rec && !rec.started;
+  record.hidden=!!rec;
+  hold.hidden=!rec||!!getting||rec.finishing;
+  stop.hidden=!rec||rec.finishing;
+  stop.textContent=getting?'Cancelar':'Terminar';
+  hold.textContent=rec?.paused?'Retomar':'Pausa';
+  $('meter').hidden=!rec||rec.finishing;
+  $('mic-hint').textContent=rec?(rec.paused?'A voz e o vídeo estão em pausa.':'A gravação termina no fim desta parte.'):'A gravação começa no início da parte, após 3 segundos.';
+  record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
+  if(!rec)$('rec-time').textContent=clock(duration);
+}
+function tabs(){
+  $('part-tabs').replaceChildren();$('scene-select').replaceChildren();$('scene-grid').replaceChildren();
+  parts.forEach((v,i)=>{
+    const b=document.createElement('button');b.type='button';b.className='part-button';b.dataset.part=i;
+    b.innerHTML='<span class="num">'+pad(i+1)+'</span><strong></strong><small></small>';
+    b.querySelector('strong').textContent=label(i);b.querySelector('small').textContent=range(i);
+    b.onclick=()=>jump(i*base);
+    $('part-tabs').append(b);
+    const group=document.createElement('optgroup');group.label=label(i);
+    v.scenes.forEach((s,j)=>{
+      const option=document.createElement('option');
+      option.value=i*data.scenesPerPart+j;
+      option.textContent=clock(i*duration+toReal(j*data.sceneSeconds))+'   '+s.title;
+      group.append(option);
+      const row=document.createElement('button');row.className='scene-button';
+      const title=document.createElement('strong');title.textContent=option.textContent;
+      const cue=document.createElement('span');cue.textContent=s.visual;
+      row.append(title,cue);row.onclick=()=>{jump(i*base+j*data.sceneSeconds);$('playback').scrollIntoView({block:'nearest'});};
+      $('scene-grid').append(row);
+    });
+    $('scene-select').append(group);
+  });
+  prev=-1;
+}
+function update(now=video.currentTime){
+  const t=Math.max(0,Math.min(now,rec?(rec.index+1)*base-.001:total-.001));
+  const half=Math.floor(t/(data.sceneSeconds/2));
+  $('time').textContent=clock(toReal(now))+' / '+clock(3*duration);
+  if(rec)$('rec-time').textContent=clock(toReal(Math.max(0,now-rec.index*base)))+' / '+clock(duration);
+  $('position').value=toReal(now);
+  $('position').setAttribute('aria-valuetext',clock(toReal(now)));
+  $('phrase').style.transform='scaleX('+((t%10)/10)+')';
+  if(half===prev)return;
+  prev=half;
+  const n=Math.floor(half/2), scene=scenes[n];
+  part=Math.floor(n/data.scenesPerPart);
+  $('speaker').textContent=label(part);
+  $('scene-time').textContent='Cena '+pad(scene.number)+' / 20';
+  $('scene-title').textContent=scene.title;
+  $('current-speech').textContent=half%2?scene.second:scene.first;
+  const another=scene.number===data.scenesPerPart;
+  const prefix=another&&part<2?label(part+1)+' · ':'';
+  $('next-speech').textContent=half%2?(rec&&another?'Fim da gravação desta parte.':prefix+(scenes[n+1]?.first||'Fim da apresentação.')):scene.second;
+  $('scene-select').value=String(n);
+  document.querySelectorAll('.scene-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===n)));
+  document.querySelectorAll('.part-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===part)));
+  if(!rec)record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
+}
+function jump(t){
+  if(busy)return;
+  video.pause();
+  const pos=Math.max(0,Math.min(total-data.sceneSeconds,t));
+  video.currentTime=pos+(pos%base? .27:0);
+  playing=Math.floor(pos/base);update(pos);
+  say('Pronto a gravar');
+}
+function sync(){
+  const end=(rec?rec.index+1:playing+1)*base;
+  if(rec?.started && !rec.finishing && video.currentTime>=end-.005){finish(rec);return;}
+  if(!rec && $('pause-toggle').checked && !video.paused && !video.seeking && end<total && video.currentTime>=end){
+    video.pause();video.currentTime=end;
+    say('Parte '+(playing+1)+' terminada.');
+    playing=Math.floor(end/base);
+  }
+  update();
+}
+function loop(){if(!video.paused){sync();frame=requestAnimationFrame(loop);}}
+function playIcon(paused){
+  $('play').setAttribute('aria-label',paused?'Reproduzir':'Pausa');
+  $('play-icon').setAttribute('d',paused?'M6 3L21 12L6 21Z':'M5 4H10V20H5Z M14 4H19V20H14Z');
+}
+function togglePlay(){
+  if(rec||busy==='load')return;
+  if(video.paused)video.play().catch(()=>say('Não foi possível iniciar o vídeo.','error'));
+  else video.pause();
+}
+$('play').onclick=togglePlay;
+video.onclick=togglePlay;
+$('position').oninput=e=>{
+  if(rec)return;
+  const time=Number(e.target.value)*base/duration;
+  playing=Math.min(2,Math.floor(time/base));
+  video.currentTime=time;update(time);
+};
+$('full').onclick=async()=>{
+  if(rec)return;
+  try {
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else if(document.querySelector('.film').requestFullscreen)await document.querySelector('.film').requestFullscreen();
+    else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
+    else say('Ecrã inteiro indisponível neste dispositivo.');
+  } catch {say('Ecrã inteiro indisponível neste navegador.')}
+};
+function applySpeed(){
+  $('position').max=duration*3;
+  video.defaultPlaybackRate=base/duration;
+  video.playbackRate=base/duration;
+}
+video.onloadedmetadata=()=>{applySpeed();update()};
+video.onplay=()=>{
+  playIcon(false);
+  if(rec && (!rec.started||rec.paused||rec.finishing)){video.pause();return;}
+  document.querySelectorAll('audio').forEach(a=>a.pause());
+  if(!rec){playing=Math.min(2,Math.floor(video.currentTime/base));say('A ensaiar');}
+  applySpeed();cancelAnimationFrame(frame);frame=requestAnimationFrame(loop);
+};
+video.onratechange=()=>{if(Math.abs(video.playbackRate-base/duration)>.00001) applySpeed()};
+video.onpause=()=>{
+  playIcon(true);
+  if(rec?.started&&!rec.paused&&!rec.finishing){
+    if(video.currentTime>=(rec.index+1)*base-.04||video.ended)finish(rec);
+    else pauseTake();
+  } else if(!rec&&$('status').textContent==='A ensaiar')say('Em pausa');
+};
+video.onseeking=()=>{if(!rec)playing=Math.min(2,Math.floor(video.currentTime/base));update()};
+video.ontimeupdate=sync;
+video.onended=()=>{if(rec)finish(rec);else{say('Fim da apresentação.');update()}};
+video.onerror=()=>{say('Não foi possível abrir o vídeo. Verifica a ligação e atualiza a página.','error');if(rec)finish(rec)};
+$('scene-select').onchange=e=>jump(Number(e.target.value)*data.sceneSeconds);
+$('prev').onclick=()=>jump((Number($('scene-select').value)-1)*data.sceneSeconds);
+$('next').onclick=()=>jump((Number($('scene-select').value)+1)*data.sceneSeconds);
+document.addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.repeat||e.target!==document.body)return;
+  e.preventDefault();
+  if(rec){if(!hold.hidden)hold.click();return}
+  if(!busy)togglePlay()
+});
+function showPace(){
+  slots=parts.map((_,i)=>cache.get(slotKey(i))||null);
+  video.pause();applySpeed();tabs();update();rows();controls();
+}
+ritmo.onchange=()=>{
+  if(busy)return;
+  duration=Number(ritmo.value);resetResult();showPace();
+  say(duration===360?'Ritmo mais rápido · 9 s por fala':'Ritmo original · 10 s por fala');
+  message('As gravações de 18 e 20 minutos são guardadas em separado.');
+};
+// Só as gravações deste navegador são visíveis aqui. Uma por ritmo e por orador.
+function storageWarning(){
+  $('storage').className='error';
+  $('storage').textContent='O navegador não permitiu guardar as vozes de forma persistente. Descarrega cada áudio antes de fechar ou atualizar esta página.';
+}
+async function loadStorage(){
+  try{
+    if(!window.indexedDB) throw new Error();
+    const db=await new Promise((ok,no)=>{
+      const req=indexedDB.open('artigo-ca-temp-cbdc-v1',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('vozes');
+      req.onerror=req.onblocked=()=>no(req.error);
+      req.onsuccess=()=>ok(req.result);
+    });
+    storage=db;
+    await Promise.all([360,400].flatMap(d=>parts.map((_,i)=>new Promise((ok,no)=>{
+      const k=d+'-'+i,req=db.transaction('vozes').objectStore('vozes').get(k);
+      req.onsuccess=()=>{if(req.result?.blob?.size)cache.set(k,req.result);ok()};
+      req.onerror=()=>no(req.error);
+    }))));
+  }catch{storage=null;storageWarning()}
+  finally{showPace()}
+}
+function resetResult(){
+  $('result').hidden=true;$('download').removeAttribute('href');
+  if(downloadURL)URL.revokeObjectURL(downloadURL);
+  downloadURL='';
+}
+async function commit(i,value){
+  resetResult();
+  slots[i]=value;
+  const k=slotKey(i);
+  if(value)cache.set(k,value);else cache.delete(k);
+  if(storage){
+    try{
+      await new Promise((ok,no)=>{
+        const tx=storage.transaction('vozes','readwrite');
+        const bucket=tx.objectStore('vozes');
+        tx.oncomplete=ok;
+        tx.onabort=tx.onerror=()=>no(tx.error);
+        if(value)bucket.put(value,k);else bucket.delete(k);
+      });
+    }catch{storage=null;storageWarning()}
+  }
+  rows();
+}
+function ext(blob){
+  if(blob.name&&/\.(webm|m4a|mp4|ogg|oga|mp3|wav|flac|aac)$/i.test(blob.name))return blob.name.split('.').pop();
+  const s=blob.type;
+  return s.includes('mp4')?'m4a':s.includes('ogg')?'ogg':s.includes('wav')?'wav':s.includes('mpeg')?'mp3':'webm';
+}
+function rows(){
+  $('quantas').textContent=slots.filter(Boolean).length+' de 3';
+  const root=$('rows');
+  root.querySelectorAll('audio').forEach(a=>a.pause());
+  root.replaceChildren();
+  urls.forEach(s=>URL.revokeObjectURL(s));urls=[];
+  parts.forEach((p,i)=>{
+    const item=slots[i],line=document.createElement('div');
+    line.className='voice';
+    const name=document.createElement('div'),info=document.createElement('small');
+    const strong=document.createElement('strong');strong.textContent=label(i);
+    name.append(strong,info);
+    const player=document.createElement('div'),a=document.createElement('div');
+    a.className='actions';
+    if(item){
+      const u=URL.createObjectURL(item.blob);urls.push(u);
+      const audio=document.createElement('audio');audio.src=u;audio.controls=true;audio.preload='metadata';
+      audio.setAttribute('aria-label','Ouvir '+label(i));
+      audio.onplay=()=>{if(busy){audio.pause();return} video.pause();root.querySelectorAll('audio').forEach(b=>{if(b!==audio)b.pause()})};
+      player.append(audio);
+      const link=document.createElement('a');link.href=u;link.download=trackName(i)+'.'+ext(item.blob);
+      link.textContent='Descarregar voz';a.append(link);
+      const file=new File([item.blob],link.download,{type:item.blob.type.split(';')[0]});
+      if(navigator.canShare?.({files:[file]})){
+        const share=document.createElement('button');share.textContent='Partilhar voz';
+        share.onclick=async()=>{
+          try{await navigator.share({files:[file],title:label(i)})}
+          catch(e){if(e.name!=='AbortError')message('Usa «Descarregar voz» e envia o ficheiro a quem fizer a montagem.',true)}
+        };
+        a.append(share);
+      }
+      info.textContent=clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
+      info.className=item.seconds<duration-1||item.quiet?'warning':'success';
+    }else{
+      info.textContent=range(i);player.innerHTML='<small>Sem gravação</small>';
+    }
+    const input=document.createElement('input');
+    input.type='file';input.hidden=true;input.accept='audio/*,.webm,.ogg,.wav,.m4a,.mp4,.mp3,.flac,.aac';
+    input.setAttribute('aria-label','Importar voz de '+label(i));input.dataset.part=i;
+    input.onchange=()=>{const file=input.files[0];input.value='';if(file)importTake(i,file)};
+    const btn=document.createElement('button');btn.textContent=item?'Substituir':'Importar voz';btn.onclick=()=>input.click();a.append(input,btn);
+    if(item){
+      const del=document.createElement('button');del.className='delete';del.textContent='Apagar';
+      del.onclick=async()=>{
+        if(busy||!confirm('Apagar a gravação de '+label(i)+' deste ritmo?'))return;
+        busy='delete';controls();await commit(i,null);busy='';controls();message('Gravação apagada.');
+      };a.append(del);
+    }
+    line.append(name,player,a);root.append(line);
+  });
+}
+async function inspect(blob){
+  if(!blob.size)throw new Error('O ficheiro está vazio.');
+  if(blob.size>160*1024*1024)throw new Error('O ficheiro excede 160 MB. Usa um áudio individual em WebM, M4A ou MP3.');
+  const offline=new OfflineAudioContext(1,1,16000);
+  const a=await offline.decodeAudioData(await blob.arrayBuffer());
+  if(!Number.isFinite(a.duration)||a.duration<=.05)throw new Error('Não há áudio suficiente neste ficheiro.');
+  let peak=0;
+  for(let k=0;k<a.numberOfChannels;k++){
+    const s=a.getChannelData(k);
+    for(let i=0;i<s.length;i+=4) peak=Math.max(peak,Math.abs(s[i]));
+  }
+  return {blob,seconds:a.duration,quiet:peak<.0005};
+}
+async function importTake(i,file){
+  if(busy)return;
+  const match=file.name.match(/^CBDC-(18|20)min-([123])-/i);
+  if(match && (Number(match[1])!==3*duration/60||Number(match[2])!==i+1)){
+    message('Este ficheiro pertence a '+label(Number(match[2])-1)+' no ritmo de '+match[1]+' minutos. Escolhe essa duração e essa linha.',true);return;
+  }
+  busy='import';controls();message('A verificar o áudio de '+label(i)+'…');
+  try{
+    const take=await inspect(file);
+    if(take.seconds>duration+1)throw new Error('O áudio dura '+clock(take.seconds)+'. Neste ritmo, a parte deve ter até '+clock(duration)+'.');
+    if(duration===400&&Math.abs(take.seconds-360)<.75&&!match&&!confirm('O áudio tem 6 minutos. É do ritmo de 18 minutos? Se for, cancela e muda de ritmo. Continuar com 40 segundos de silêncio no fim?')){message('Importação cancelada.');return}
+    if(slots[i]&&!confirm('Substituir a voz de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
+    await commit(i,take);
+    message(take.quiet?'O áudio parece estar em silêncio. Confirma a gravação antes de exportar.':
+      take.seconds<duration-1?'Áudio importado. Faltam '+clock(Math.round(duration-take.seconds))+' para completar esta parte.':'Voz de '+label(i)+' importada.',take.quiet);
+  }catch(e){message(e.name==='EncodingError'?'O navegador não conseguiu ler o áudio. Experimenta WebM, MP3, M4A ou WAV.':e.message,true)}
+  finally{busy='';controls()}
+}
+function release(s){
+  clearInterval(s.measure);
+  s.stream?.getTracks().forEach(t=>t.stop());
+  if(s.ac&&s.ac.state!=='closed') s.ac.close().catch(()=>{});
+  $('level').style.width='0%';
+}
+function restore(s){
+  if(rec!==s)return;
+  rec=null;busy='';$('count').hidden=true;
+  video.pause();video.muted=false;video.currentTime=s.index*base;
+  prev=-1;update(s.index*base);controls();
+}
+function cancelTake(s,why){
+  if(rec!==s)return;
+  s.finishing=true;
+  if(s.mr?.state==='recording'||s.mr?.state==='paused')s.mr.stop();
+  release(s);restore(s);say(why||'Contagem cancelada.',why?'error':'');
+}
+function volume(s){
+  if(!s.ac)return;
+  try{
+    const audio=s.ac.createMediaStreamSource(s.stream), meter=s.ac.createAnalyser();
+    meter.fftSize=1024; audio.connect(meter);
+    const buf=new Float32Array(meter.fftSize);
+    s.measure=setInterval(()=>{
+      meter.getFloatTimeDomainData(buf);
+      let rms=0;
+      for(const f of buf)rms+=f*f;
+      const dB=20*Math.log10(Math.sqrt(rms/buf.length)+.000001);
+      const n=s.paused?0:Math.min(100,Math.max(0,(dB+60)*1.75));
+      $('level').style.width=n+'%';
+    },75);
+  }catch{}
+}
+function micFail(error){
+  if(error?.name==='NotAllowedError'||error?.name==='SecurityError')return 'O microfone está bloqueado. Abre a página no Chrome, permite o microfone e tenta novamente.';
+  if(error?.name==='NotFoundError') return 'Não foi encontrado nenhum microfone. Liga um microfone ou importa um áudio.';
+  if(error?.name==='NotReadableError') return 'O microfone está indisponível. Verifica se outra aplicação o está a usar.';
+  return error?.message||'O navegador não conseguiu iniciar a gravação. Experimenta no Chrome ou Edge.';
+}
+async function startTake(){
+  if(busy)return;
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('Este navegador não permite gravar aqui. Abre a página no Chrome ou importa o áudio.','error');return}
+  if(video.error||!video.readyState){say('O vídeo ainda não está disponível. Verifica a ligação e atualiza a página.','error');return}
+  video.pause();message();
+  const s={index:part, chunks:[], started:false, paused:false,finishing:false};
+  busy='record';rec=s;
+  video.muted=true;video.currentTime=s.index*base;applySpeed();prev=-1;update(s.index*base);
+  controls();say('A pedir acesso ao microfone…');
+  try{
+    try{s.ac=new AudioContext();s.ac.resume().catch(()=>{});}catch{}
+    s.stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    if(rec!==s){release(s);return}
+    const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    s.mr=new MediaRecorder(s.stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:128000});
+    s.done=new Promise(ok=>{s.mr.onstop=()=>{ok();if(rec===s&&s.started&&!s.finishing)finish(s)}});
+    s.mr.ondataavailable=e=>{if(e.data.size)s.chunks.push(e.data)};
+    s.mr.onerror=()=>{s.problem=true;finish(s)};
+    s.stream.getAudioTracks()[0].onended=()=>{if(rec===s&&!s.finishing){s.problem=true;finish(s)}};
+    volume(s);
+    $('playback').scrollIntoView({block:'nearest'});
+    for(let i=3;i>0;i--){
+      if(rec!==s)return;
+      $('count').hidden=false;$('count').textContent=i;
+      say('A gravação começa em '+i+'…');
+      await delay(1000);
+    }
+    if(rec!==s)return;
+    $('count').hidden=true;
+    if(document.hidden){cancelTake(s,'Mantém o separador visível para gravar.');return}
+    if(!video.readyState||video.error){cancelTake(s,'Não foi possível iniciar o vídeo.');return}
+    s.started=true;s.mr.start(1000);
+    say('A gravar · '+label(s.index),'live');controls();
+    await video.play();
+  } catch(e){cancelTake(s,micFail(e))}
+}
+function pauseTake(){
+  const s=rec;
+  if(!s?.started||s.finishing||s.paused)return;
+  s.paused=true;video.pause();
+  if(s.mr.state==='recording')s.mr.pause();
+  say('Em pausa');controls();
+}
+async function resumeTake(){
+  const s=rec;
+  if(!s?.paused||s.finishing)return;
+  s.paused=false;
+  try{
+    if(s.mr.state==='paused')s.mr.resume();
+    await video.play();
+    if(rec===s&&!s.finishing){say('A gravar · '+label(s.index),'live');controls()}
+  }catch{pauseTake();say('Não foi possível retomar. Tenta novamente.','error')}
+}
+async function finish(s){
+  if(!s||s!==rec||s.finishing)return;
+  if(!s.started){cancelTake(s,s.problem?'O microfone foi desligado.':'');return}
+  s.finishing=true;video.pause();controls();say('A guardar a voz…');
+  const elapsed=toReal(video.currentTime-s.index*base);
+  if(s.mr.state!=='inactive')s.mr.stop();
+  await s.done;
+  release(s);
+  try{
+    const file=new Blob(s.chunks,{type:s.chunks[0]?.type||s.mr.mimeType});
+    if(!file.size)throw new Error('Não foi recebido áudio. Verifica o microfone e tenta outra vez.');
+    let item;
+    try{item=await inspect(file)}catch{item={blob:file,seconds:elapsed,quiet:true}}
+    if(slots[s.index]&&!confirm('Queres substituir a gravação anterior de '+label(s.index)+' pela nova, com '+clock(Math.round(item.seconds))+'? Se cancelares, a gravação anterior será mantida.')){
+      say('Mantivemos a gravação anterior.');return;
+    }
+    await commit(s.index,item);
+    if(s.problem)say('O microfone desligou-se. Guardámos o áudio disponível.','error');
+    else if(item.quiet)say('Confirma o som da gravação antes de a usar.','error');
+    else if(item.seconds<duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
+    else say('Parte gravada · '+clock(duration));
+    message('Podes ouvir e descarregar a voz de '+label(s.index)+' na lista abaixo.');
+  }catch(e){say(e.message,'error')}
+  finally{restore(s)}
+}
+record.onclick=startTake;hold.onclick=()=>rec?.paused?resumeTake():pauseTake();
+stop.onclick=()=>finish(rec);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec?.started)pauseTake()});
+window.addEventListener('beforeunload',event=>{
+  if(rec||exporter||(!storage&&cache.size)){event.preventDefault();event.returnValue=''}
+});
+window.addEventListener('pagehide',()=>{if(rec)release(rec)});
+
+$('export').onclick=async()=>{
+  if(busy||slots.some(t=>!t))return;
+  const check=slots.flatMap((t,i)=>t.quiet||t.seconds<duration-1?[label(i)+' ('+clock(Math.round(t.seconds))+')']:[]);
+  if(check.length&&!confirm('Confirma estas vozes curtas ou com pouco som antes de continuar. '+check.join(', ')+'. Os períodos em falta ficam em silêncio. Queres criar o MP4 mesmo assim?'))return;
+  busy='export';video.pause();controls();message();resetResult();
+  exporter=new AbortController();
+  $('exporting').hidden=false;$('cancel-export').hidden=false;
+  const advance=(q,text)=>{$('progress').value=q;$('percent').textContent=text+' '+q+'%'};
+  try{
+    const blob=await exportarFilme(slots,duration,data,advance,exporter.signal);
+    downloadURL=URL.createObjectURL(blob);
+    $('download').href=downloadURL;$('download').download='CBDC-com-narracao-'+duration*3/60+'min.mp4';
+    $('result').hidden=false;
+    $('result').scrollIntoView({block:'nearest'});
+  }catch(err){
+    if(err.name==='AbortError')message('Montagem cancelada. As gravações estão guardadas.');
+    else message(err.message,true);
+  }finally{
+    busy='';exporter=null;$('exporting').hidden=true;$('cancel-export').hidden=true;controls();
+  }
+};
+$('cancel-export').onclick=()=>exporter?.abort();
+// Não se envia a pasta. Só se abrem os áudios escolhidos e reconhecidos.
+const folderInput=$('folder-files');
+if(!('webkitdirectory' in folderInput)){
+  $('folder').textContent='Importar vários';
+  folderInput.accept='audio/*,.webm,.ogg,.wav,.m4a,.mp3,.flac,.aac';
+}
+$('folder').onclick=()=>{if(!busy)folderInput.click()};
+function classify(file){
+  const n=file.name.normalize('NFC');
+  if(!/\.(webm|wav|mp3|m4a|aac|ogg|oga|flac|mp4)$/i.test(n))return null;
+  const coded=n.match(/^CBDC-(18|20)min-([123])-/i);
+  if(coded)return {i:Number(coded[2])-1,d:Number(coded[1])*20};
+  if(/\.mp4$/i.test(n))return null;
+  const words=n.toLowerCase().split(/[^a-z]+/);
+  const hits=ids.filter(id=>words.includes(id));
+  if(hits.length!==1)return null;
+  const pace=n.match(/\b(18|20)min\b/i);
+  return {i:ids.indexOf(hits[0]),d:pace?Number(pace[1])*20:0};
+}
+function askFiles(groups){
+  return new Promise(resolve=>{
+    const box=$('choose-files');box.replaceChildren();box.hidden=false;
+    const menus=[];
+    groups.forEach((g,i)=>{
+      if(!g.length)return;
+      const row=document.createElement('label');
+      const name=document.createElement('strong');name.textContent=label(i);
+      const select=document.createElement('select');menus[i]=select;
+      if(slots[i])select.add(new Option('Manter a gravação atual','keep'));
+      if(g.length>1&&!slots[i])select.add(new Option('Escolher uma gravação…',''));
+      g.forEach((f,j)=>select.add(new Option(f.webkitRelativePath||f.name,String(j))));
+      row.append(name,select);box.append(row);
+    });
+    const actions=document.createElement('div');actions.className='tools';
+    const choose=document.createElement('button');choose.textContent='Confirmar seleção';choose.className='primary';
+    const cancel=document.createElement('button');cancel.textContent='Cancelar';
+    function done(value){box.hidden=true;box.replaceChildren();resolve(value)}
+    const valid=()=>choose.disabled=menus.some(s=>!s.value);
+    menus.forEach(s=>s.onchange=valid);valid();
+    cancel.onclick=()=>done(null);
+    choose.onclick=()=>done(groups.map((g,i)=>g[menus[i]?.value]||null));
+    actions.append(cancel,choose);box.append(actions);
+    box.scrollIntoView({block:'nearest'});
+  });
+}
+async function importFolder(files){
+  if(busy||!files.length)return;
+  const groups=[[],[],[]];
+  let other=0;
+  for(const file of files){
+    const tag=classify(file);
+    if(!tag)continue;
+    if(tag.d&&tag.d!==duration){other++;continue}
+    groups[tag.i].push(file);
+  }
+  if(!groups.some(g=>g.length)){
+    message(other?'Só encontrei gravações do outro ritmo. Muda a duração do vídeo e volta a importar a pasta.':'Não encontrei vozes com nomes reconhecíveis. Usa «Importar voz» na linha de cada pessoa.',true);
+    return;
+  }
+  video.pause();busy='pasta';controls();
+  try{
+    let chosen=groups.map(g=>g[0]);
+    if(groups.some((g,i)=>g.length>1||(g.length&&slots[i]))){
+      message('Escolhe uma gravação por pessoa. Podes manter as vozes que já estavam aqui.');
+      chosen=await askFiles(groups);
+      if(!chosen){message('Importação cancelada.');return}
+    }
+    const selected=[];
+    const problems=[];
+    for(const [i,file] of chosen.entries()){
+      if(!file)continue;
+      message('A verificar a voz de '+label(i)+'…');
+      try{
+        const t=await inspect(file);
+        if(t.seconds>duration+1){problems.push(label(i)+' ultrapassa '+clock(duration)+'.');continue}
+        if(duration===400&&!classify(file).d&&Math.abs(t.seconds-360)<1){
+          problems.push(label(i)+' tem 6 minutos. Confirma o ritmo e importa essa voz em separado.');continue;
+        }
+        selected.push([i,t]);
+        if(t.quiet)problems.push('Verifica o volume de '+label(i)+'.');
+        if(t.seconds<duration-1)problems.push('A gravação de '+label(i)+' está incompleta.');
+      }catch{problems.push('Não foi possível ler a voz de '+label(i)+'.')}
+    }
+    for(const [i,t] of selected)await commit(i,t);
+    const missing=slots.flatMap((t,i)=>t?[]:[label(i)]);
+    if(missing.length)problems.push('Ainda sem voz de '+missing.join(' e ')+'.');
+    const summary=selected.length+' '+(selected.length===1?'voz importada.':'vozes importadas.');
+    const extra=other?' Os ficheiros do outro ritmo ficaram de fora.':'';
+    message(summary+extra+' '+(problems.length?problems.join(' '):'Podes montar o vídeo final.'),problems.length>0);
+  }finally{busy='';controls()}
+}
+folderInput.onchange=()=>{
+  const files=Array.from(folderInput.files);
+  folderInput.value='';
+  importFolder(files).catch(()=>message('Não consegui importar a pasta. Experimenta as vozes em separado.',true));
+};
+
+const ids=['tiago','rhyan','pedro'];
+function inviteTarget(){
+  const m=location.hash.match(/^#(tiago|rhyan|pedro)-(18|20)$/);
+  return m?{index:ids.indexOf(m[1]),duration:m[2]==='18'?360:400}:null;
+}
+function applyTarget(){
+  if(busy)return;
+  const to=inviteTarget();
+  if(!to)return;
+  if(duration!==to.duration){
+    duration=to.duration;ritmo.value=String(duration);resetResult();showPace();
+  }
+  jump(to.index*base);
+}
+window.addEventListener('hashchange',applyTarget);
+$('invite').onclick=async()=>{
+  if(busy)return;
+  const url=new URL(location.href);
+  url.search='';
+  url.hash=ids[part]+'-'+duration*3/60;
+  const who=label(part);
+  try{
+    await navigator.clipboard.writeText(url.href);
+    say('Ligação copiada · '+who);
+  }catch{window.prompt('Copia esta ligação para '+who,url.href)}
+};
+async function loadFilm(){
+  busy='load';controls();
+  $('loading').hidden=false;$('retry').hidden=true;$('load-progress').hidden=false;
+  $('load-text').textContent='A carregar o vídeo…';$('load-progress').value=0;
+  try{
+    const url=await prepararVideo(n=>{
+      $('load-progress').value=n;
+      $('load-text').textContent='A carregar o vídeo · '+n+'%';
+    });
+    await new Promise((ok,no)=>{
+      const cleanup=()=>{video.removeEventListener('loadeddata',ready);video.removeEventListener('error',failed)};
+      const ready=()=>{cleanup();ok()};
+      const failed=()=>{cleanup();no(new Error('Este navegador não conseguiu abrir o vídeo.'))};
+      video.addEventListener('loadeddata',ready);
+      video.addEventListener('error',failed);
+      video.src=url;
+    });
+    $('loading').hidden=true;
+    busy='';controls();say('Pronto a gravar');applyTarget();
+  }catch{
+    $('load-text').textContent='Não foi possível carregar o vídeo.';
+    $('load-progress').hidden=true;$('retry').hidden=false;
+    say('Confirma a ligação e tenta novamente.','error');
+  }
+}
+$('retry').onclick=loadFilm;
+
+const initial=inviteTarget();
+if(initial){duration=initial.duration;ritmo.value=String(duration)}
+else ritmo.value=String(duration);
+tabs();update();rows();controls();say('A preparar o vídeo…');
+loadStorage().then(loadFilm);
+})();
