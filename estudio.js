@@ -13,7 +13,7 @@ function readInvite(){
 }
 readInvite();
 const data=JSON.parse($('rehearsal-data').textContent);
-const video=$('video'), record=$('record'), hold=$('hold'), stop=$('stop');
+const video=$('video'), cameraPreview=$('camera-preview'), cameraOption=$('camera'), record=$('record'), hold=$('hold'), stop=$('stop');
 const parts=data.parts, total=data.totalSeconds;
 const scenes=parts.flatMap(p=>p.scenes);
 const pad=n=>String(n).padStart(2,'0');
@@ -41,12 +41,14 @@ function controls(){
   [$('scene-select'),$('prev'),$('next'),$('pause-toggle'),...document.querySelectorAll('.part-button,.actions button,.scene-button')].forEach(b=>b.disabled=lock);
   record.disabled=lock;
   $('export').disabled=lock||slots.some(s=>!s);
-  document.querySelectorAll('.voice audio').forEach(el=>{
+  document.querySelectorAll('.voice audio,.voice video').forEach(el=>{
     el.inert=lock;
     if(lock) el.pause();
   });
   $('play').disabled=!!rec||busy==='load';
   $('position').disabled=!!rec||busy==='load';
+  cameraOption.disabled=lock;
+  cameraPreview.hidden=!(rec?.camera&&cameraPreview.srcObject);
   document.body.classList.toggle('gravando',!!rec);
   const getting=rec && !rec.started;
   record.hidden=!!rec;
@@ -112,7 +114,7 @@ function showTakeStatus(){
   const take=slots[part];
   if(!take)say('Pronto a gravar');
   else if(take.quiet)say('Verifica o som da gravação','error');
-  else say((take.seconds<duration-1?'Gravação parcial':'Gravação pronta')+' · '+clock(Math.round(take.seconds)));
+  else say((take.seconds<duration-1?'Gravação parcial':'Gravação pronta')+(take.camera?' · Câmara':'')+' · '+clock(Math.round(take.seconds)));
 }
 function jump(t){
   if(busy)return;
@@ -168,7 +170,7 @@ video.onloadedmetadata=()=>{applySpeed();update()};
 video.onplay=()=>{
   playIcon(false);
   if(rec && (!rec.started||rec.paused||rec.finishing)){video.pause();return;}
-  document.querySelectorAll('audio').forEach(a=>a.pause());
+  document.querySelectorAll('.voice audio,.voice video').forEach(a=>a.pause());
   if(!rec){playing=Math.min(2,Math.floor(video.currentTime/duration));say('A ensaiar');}
   applySpeed();cancelAnimationFrame(frame);frame=requestAnimationFrame(loop);
 };
@@ -200,7 +202,7 @@ function showLocalTakes(){
 }
 function storageWarning(){
   $('storage').className='error';
-  $('storage').textContent='O navegador não permitiu guardar as vozes de forma persistente. Descarrega cada áudio antes de fechar ou atualizar esta página.';
+  $('storage').textContent='O navegador não conseguiu guardar as gravações. Descarrega cada ficheiro antes de saíres desta página';
 }
 async function loadStorage(){
   try{
@@ -248,12 +250,12 @@ async function commit(i,value){
 function ext(blob){
   if(blob.name&&/\.(webm|m4a|mp4|ogg|oga|mp3|wav|flac|aac)$/i.test(blob.name))return blob.name.split('.').pop();
   const s=blob.type;
-  return s.includes('mp4')?'m4a':s.includes('ogg')?'ogg':s.includes('wav')?'wav':s.includes('mpeg')?'mp3':'webm';
+  return s.includes('mp4')?(s.startsWith('video/')?'mp4':'m4a'):s.includes('ogg')?'ogg':s.includes('wav')?'wav':s.includes('mpeg')?'mp3':'webm';
 }
 function rows(){
   $('quantas').textContent=slots.filter(Boolean).length+' de 3';
   const root=$('rows');
-  root.querySelectorAll('audio').forEach(a=>a.pause());
+  root.querySelectorAll('audio,video').forEach(a=>a.pause());
   root.replaceChildren();
   urls.forEach(s=>URL.revokeObjectURL(s));urls=[];
   parts.forEach((p,i)=>{
@@ -266,18 +268,20 @@ function rows(){
     a.className='actions';player.className='pick';
     if(item){
       const u=URL.createObjectURL(item.blob);urls.push(u);
-      const audio=document.createElement('audio');audio.src=u;audio.controls=true;audio.preload='metadata';
-      audio.setAttribute('aria-label','Ouvir '+label(i));
-      audio.onplay=()=>{if(busy){audio.pause();return} video.pause();root.querySelectorAll('audio').forEach(b=>{if(b!==audio)b.pause()})};
-      player.append(audio);
+      const media=document.createElement(item.camera?'video':'audio');
+      media.src=u;media.controls=true;media.preload='metadata';
+      if(item.camera){media.playsInline=true;media.setAttribute('aria-label','Ver a gravação de '+label(i))}
+      else media.setAttribute('aria-label','Ouvir '+label(i));
+      media.onplay=()=>{if(busy){media.pause();return} video.pause();root.querySelectorAll('audio,video').forEach(b=>{if(b!==media)b.pause()})};
+      player.append(media);
       const link=document.createElement('a');link.href=u;link.download=trackName(i)+'.'+ext(item.blob);
-      link.textContent='Descarregar voz';a.append(link);
+      link.textContent=item.camera?'Descarregar vídeo':'Descarregar voz';a.append(link);
       if(!item.remote){
-        const publish=document.createElement('button');publish.textContent='Publicar voz';publish.className='publish';
+        const publish=document.createElement('button');publish.textContent=item.camera?'Publicar para o grupo':'Publicar voz';publish.className='publish';
         publish.onclick=()=>publication(i,item,u);a.prepend(publish);
       }
       const file=new File([item.blob],link.download,{type:item.blob.type.split(';')[0]});
-      if(navigator.canShare?.({files:[file]})){
+      if(!item.camera&&navigator.canShare?.({files:[file]})){
         const share=document.createElement('button');share.textContent='Partilhar voz';
         share.onclick=async()=>{
           try{await navigator.share({files:[file],title:label(i)})}
@@ -285,17 +289,17 @@ function rows(){
         };
         a.append(share);
       }
-      info.textContent=(item.remote?'GitHub · ':'Local · ')+clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
+      info.textContent=(item.remote?(item.camera?'Grupo · ':'GitHub · '):'Local · ')+(item.camera?'Câmara · ':'')+clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
       info.className=item.seconds<duration-1||item.quiet?'warning':'success';
     }else{
       info.textContent=range(i);player.innerHTML='<small>Sem gravação</small>';
     }
     sourceSelect(i,player);
     const input=document.createElement('input');
-    input.type='file';input.hidden=true;input.accept='audio/*,.webm,.ogg,.wav,.m4a,.mp4,.mp3,.flac,.aac';
+    input.type='file';input.hidden=true;input.accept='audio/*,video/webm,video/mp4,video/ogg,.webm,.ogg,.wav,.m4a,.mp4,.mp3,.flac,.aac';
     input.setAttribute('aria-label','Importar voz de '+label(i));input.dataset.part=i;
     input.onchange=()=>{const file=input.files[0];input.value='';if(file)importTake(i,file)};
-    const btn=document.createElement('button');btn.textContent=item?'Substituir':'Importar voz';btn.onclick=()=>input.click();a.append(input,btn);
+    const btn=document.createElement('button');btn.textContent=item?'Substituir':'Importar gravação';btn.onclick=()=>input.click();a.append(input,btn);
     if(item&&!item.remote){
       const del=document.createElement('button');del.className='delete';del.textContent='Apagar';
       del.onclick=async()=>{
@@ -303,21 +307,56 @@ function rows(){
         busy='delete';controls();await commit(i,null);busy='';controls();message('Gravação apagada.');
       };a.append(del);
     }
+    if(item?.remote&&item.camera&&invitePart===i){
+      const f=catalog[i].find(t=>audioKey(t)===item.remote);
+      const del=document.createElement('button');del.className='delete';del.textContent='Apagar do grupo';
+      del.onclick=async()=>{
+        if(busy||!f||!confirm('Apagar esta versão de '+label(i)+' das gravações do grupo? As cópias já descarregadas mantêm-se.'))return;
+        busy='delete';controls();
+        try{
+          await repositorioVozes.apagarCamara(ids[i],invite,f);
+          selections.delete(slotKey(i));published.delete(item.remote);
+          catalog[i]=catalog[i].filter(t=>audioKey(t)!==item.remote);
+          displayRemote();message('Gravação retirada do grupo');
+        }catch{message('Não consegui apagar a gravação. Atualiza as gravações antes de tentares novamente',true)}
+        finally{busy='';controls();syncRemote(true)}
+      };
+      a.append(del);
+    }
     line.append(name,player,a);root.append(line);
+  });
+}
+function mediaMetadata(blob){
+  return new Promise(resolve=>{
+    const probe=document.createElement('video'),url=URL.createObjectURL(blob);
+    let finished=false;
+    const done=value=>{if(finished)return;finished=true;clearTimeout(timer);URL.revokeObjectURL(url);probe.removeAttribute('src');probe.load();resolve(value)};
+    const timer=setTimeout(()=>done(null),6000);
+    probe.preload='metadata';probe.muted=true;
+    probe.onloadedmetadata=()=>done({seconds:probe.duration,camera:probe.videoWidth>0&&probe.videoHeight>0});
+    probe.onerror=()=>done(null);
+    probe.src=url;probe.load();
   });
 }
 async function inspect(blob){
   if(!blob.size)throw new Error('O ficheiro está vazio.');
-  if(blob.size>160*1024*1024)throw new Error('O ficheiro excede 160 MB. Usa um áudio individual em WebM, M4A ou MP3.');
-  const offline=new OfflineAudioContext(1,1,16000);
-  const a=await offline.decodeAudioData(await blob.arrayBuffer());
-  if(!Number.isFinite(a.duration)||a.duration<=.05)throw new Error('Não há áudio suficiente neste ficheiro.');
-  let peak=0;
-  for(let k=0;k<a.numberOfChannels;k++){
-    const s=a.getChannelData(k);
-    for(let i=0;i<s.length;i+=4) peak=Math.max(peak,Math.abs(s[i]));
+  if(blob.size>160*1024*1024)throw new Error('O ficheiro excede 160 MB. Usa um áudio ou vídeo individual em WebM, M4A ou MP4.');
+  const metadata=await mediaMetadata(blob);
+  let audio;
+  try{
+    const offline=new OfflineAudioContext(1,1,16000);
+    audio=await offline.decodeAudioData(await blob.arrayBuffer());
+  }catch{
+    if(metadata?.camera)throw new Error('O vídeo precisa de uma faixa de áudio que o navegador consiga ler');
+    throw new Error('Não há áudio suficiente neste ficheiro.');
   }
-  return {blob,seconds:a.duration,quiet:peak<.0005};
+  if(!Number.isFinite(audio.duration)||audio.duration<=.05)throw new Error('Não há áudio suficiente neste ficheiro.');
+  let peak=0;
+  for(let k=0;k<audio.numberOfChannels;k++){
+    const samples=audio.getChannelData(k);
+    for(let i=0;i<samples.length;i+=4) peak=Math.max(peak,Math.abs(samples[i]));
+  }
+  return {blob,seconds:audio.duration,quiet:peak<.0005,camera:!!metadata?.camera||(!metadata&&blob.type.startsWith("video/"))};
 }
 async function importTake(i,file){
   if(busy)return;
@@ -325,14 +364,14 @@ async function importTake(i,file){
   if(match && (Number(match[1])!==3*duration/60||Number(match[2])!==i+1)){
     message(Number(match[1])!==total/60?'Escolhe a gravação feita para o vídeo de 18 minutos':'Importa este ficheiro na linha de '+label(Number(match[2])-1),true);return;
   }
-  busy='import';controls();message('A verificar o áudio de '+label(i)+'…');
+  busy='import';controls();message('A verificar a gravação de '+label(i)+'…');
   try{
     const take=await inspect(file);
-    if(take.seconds>duration+1)throw new Error('O áudio dura '+clock(take.seconds)+'. Cada pessoa tem até '+clock(duration)+'.');
+    if(take.seconds>duration+1)throw new Error('A gravação dura '+clock(take.seconds)+'. Cada pessoa tem até '+clock(duration)+'.');
     if(cache.has(slotKey(i))&&!confirm('Substituir a voz local de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
     await commit(i,take);
     message(take.quiet?'O áudio parece estar em silêncio. Confirma a gravação antes de exportar.':
-      take.seconds<duration-1?'Áudio importado. Faltam '+clock(Math.round(duration-take.seconds))+' para completar esta parte.':'Voz de '+label(i)+' importada.',take.quiet);
+      take.seconds<duration-1?'Gravação importada. Faltam '+clock(Math.round(duration-take.seconds))+' para completar esta parte.':'Gravação de '+label(i)+' importada.',take.quiet);
   }catch(e){message(e.name==='EncodingError'?'O navegador não conseguiu ler o áudio. Experimenta WebM, MP3, M4A ou WAV.':e.message,true)}
   finally{busy='';controls()}
 }
@@ -340,6 +379,7 @@ function release(s){
   clearInterval(s.measure);
   s.stream?.getTracks().forEach(t=>t.stop());
   if(s.ac&&s.ac.state!=='closed') s.ac.close().catch(()=>{});
+  cameraPreview.srcObject=null;cameraPreview.hidden=true;
   $('level').style.width='0%';
 }
 function restore(s){
@@ -381,20 +421,35 @@ async function startTake(){
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('Este navegador não permite gravar aqui. Abre a página no Chrome ou importa o áudio.','error');return}
   if(video.error||!video.readyState){say('O vídeo ainda não está disponível. Verifica a ligação e atualiza a página.','error');return}
   video.pause();message();
-  const s={index:part, chunks:[], started:false, paused:false,finishing:false};
+  const s={index:part, chunks:[], started:false, paused:false,finishing:false,camera:cameraOption.checked};
   busy='record';rec=s;
   video.muted=true;video.currentTime=s.index*duration;applySpeed();prev=-1;update(s.index*duration);
-  controls();say('A pedir acesso ao microfone…');
+  controls();say(s.camera?'A pedir acesso à câmara e ao microfone…':'A pedir acesso ao microfone…');
   try{
     try{s.ac=new AudioContext();s.ac.resume().catch(()=>{});}catch{}
-    s.stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    s.stream=await navigator.mediaDevices.getUserMedia({
+      video:s.camera?{width:{ideal:480,max:640},height:{ideal:360,max:480},frameRate:{ideal:20,max:20},facingMode:'user'}:false,
+      audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}
+    });
     if(rec!==s){release(s);return}
-    const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t));
-    s.mr=new MediaRecorder(s.stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:128000});
+    if(s.camera){
+      cameraPreview.srcObject=s.stream;cameraPreview.hidden=false;
+      cameraPreview.play().catch(()=>{});
+    }
+    const mime=(s.camera
+      ?['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm']
+      :['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm'])
+      .find(t=>MediaRecorder.isTypeSupported(t));
+    if(!mime)throw new Error(s.camera?'Este navegador não consegue gravar vídeo. Desmarca «Gravar com câmara» e tenta só com voz.':'Este navegador não consegue gravar áudio.');
+    s.mr=new MediaRecorder(s.stream,{mimeType:mime,videoBitsPerSecond:s.camera?400000:undefined,audioBitsPerSecond:s.camera?96000:128000});
     s.done=new Promise(ok=>{s.mr.onstop=()=>{ok();if(rec===s&&s.started&&!s.finishing)finish(s)}});
     s.mr.ondataavailable=e=>{if(e.data.size)s.chunks.push(e.data)};
     s.mr.onerror=()=>{s.problem=true;finish(s)};
-    s.stream.getAudioTracks()[0].onended=()=>{if(rec===s&&!s.finishing){s.problem=true;finish(s)}};
+    for(const track of s.stream.getTracks())track.addEventListener('ended',()=>{
+      if(rec!==s||s.finishing)return;
+      s.problem=true;
+      if(s.started)finish(s);else cancelTake(s,'O dispositivo desligou-se antes da gravação');
+    });
     volume(s);
     $('playback').scrollIntoView({block:'nearest'});
     for(let i=3;i>0;i--){
@@ -410,7 +465,7 @@ async function startTake(){
     s.started=true;s.mr.start(1000);
     say('A gravar · '+label(s.index),'live');controls();
     await video.play();
-  } catch(e){cancelTake(s,micFail(e))}
+  } catch(e){cancelTake(s,s.camera&&(e?.name==='NotAllowedError'||e?.name==='NotFoundError'||e?.name==='NotReadableError')?'A câmara não está disponível. Desmarca «Gravar com câmara» para gravares só a voz.':micFail(e))}
 }
 function pauseTake(){
   const s=rec;
@@ -432,7 +487,7 @@ async function resumeTake(){
 async function finish(s){
   if(!s||s!==rec||s.finishing)return;
   if(!s.started){cancelTake(s,s.problem?'O microfone foi desligado.':'');return}
-  s.finishing=true;video.pause();controls();say('A guardar a voz…');
+  s.finishing=true;video.pause();controls();say('A guardar a gravação…');
   const elapsed=video.currentTime-s.index*duration;
   if(s.mr.state!=='inactive')s.mr.stop();
   await s.done;
@@ -441,16 +496,17 @@ async function finish(s){
     const file=new Blob(s.chunks,{type:s.chunks[0]?.type||s.mr.mimeType});
     if(!file.size)throw new Error('Não foi recebido áudio. Verifica o microfone e tenta outra vez.');
     let item;
-    try{item=await inspect(file)}catch{item={blob:file,seconds:elapsed,quiet:true}}
+    try{item=await inspect(file)}catch{item={blob:file,seconds:elapsed,quiet:true,camera:s.camera}}
+    if(s.camera)item.camera=true;
     if(cache.has(slotKey(s.index))&&!confirm('Queres substituir a gravação anterior de '+label(s.index)+' pela nova, com '+clock(Math.round(item.seconds))+'? Se cancelares, a gravação anterior será mantida.')){
       say('Mantivemos a gravação anterior.');return;
     }
     await commit(s.index,item);
-    if(s.problem)say('O microfone desligou-se. Guardámos o áudio disponível.','error');
+    if(s.problem)say('Um dispositivo desligou-se. Guardámos a gravação disponível','error');
     else if(item.quiet)say('Confirma o som da gravação antes de a usar.','error');
     else if(item.seconds<duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
     else say('Parte gravada · '+clock(duration));
-    message('Podes ouvir a voz de '+label(s.index)+' em «Gravações»');
+    message('Podes rever a gravação de '+label(s.index)+' em «Gravações»');
   }catch(e){say(e.message,'error')}
   finally{restore(s)}
 }
@@ -567,7 +623,7 @@ async function importFolder(files){
     for(const [i,t] of selected)await commit(i,t);
     const missing=slots.flatMap((t,i)=>t?[]:[label(i)]);
     if(missing.length)problems.push('Ainda sem voz de '+missing.join(' e ')+'.');
-    const summary=selected.length+' '+(selected.length===1?'voz importada.':'vozes importadas.');
+    const summary=selected.length+' '+(selected.length===1?'gravação importada.':'gravações importadas.');
     const extra=other?' Ignorei os ficheiros de outra duração.':'';
     message(summary+extra+' '+(problems.length?problems.join(' '):'Podes montar o vídeo final.'),problems.length>0);
   }finally{busy='';controls()}
@@ -588,10 +644,10 @@ function applyTarget(){
   jump(index*duration);
 }
 function inviteHint(){
-  if(invite)$('advice').textContent='Ligação de '+label(invitePart)+' · A tua voz fica neste navegador até a publicares';
+  if(invite)$('advice').textContent='Ligação de '+label(invitePart)+' · Só quem tem uma ligação individual pode ver os vídeos do grupo';
 }
 inviteHint();
-window.addEventListener('hashchange',()=>{readInvite();inviteHint();applyTarget()});
+window.addEventListener('hashchange',()=>{readInvite();inviteHint();applyTarget();syncRemote(true)});
 $('invite').onclick=async()=>{
   if(busy)return;
   const url=new URL(location.href);
@@ -634,7 +690,8 @@ const catalog=[[],[],[]], published=new Map(), selections=new Map();
 let checking=false, refreshTime=0;
 const DIRECT_MAX=12*1024*1024;
 let pendingPublication=null, publishing=false;
-let workerRevision='', checkingWorker=false;
+let workerRevision='',cameraRevision='',checkingWorker=false;
+const aReproduzir=()=>Array.from(document.querySelectorAll('.voice video,.voice audio')).some(a=>!a.paused);
 function audioKey(f){return f.sha+':'+f.name}
 function currentItem(i){
   const k=slotKey(i), local=cache.get(k), key=selections.get(k);
@@ -656,23 +713,31 @@ function displayRemote(){
 async function loadPublished(f){
   const key=audioKey(f);
   if(!published.has(key)){
-    const blob=await repositorioVozes.ler(f);
+    const blob=await repositorioVozes.ler(f,invite);
     const item=await inspect(blob);
     if(item.seconds>f.duration+1)throw new Error('Uma gravação publicada ultrapassa a duração da parte.');
+    if(f.camera)item.camera=true;
     item.remote=key;
     published.set(key,item);
   }
   return published.get(key);
 }
-async function syncRemote(force=false,revision=''){
+async function syncRemote(force=false,revision='',cameraIndex){
   if(checking||busy||document.hidden||!video.readyState||$('publish-dialog').open)return;
   if(!force&&Date.now()-refreshTime<45000)return;
-  if(!force&&Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
+  if(!force&&aReproduzir())return;
   checking=true;refreshTime=Date.now();
   $('repo-refresh').disabled=true;
-  repoStatus('A procurar vozes no GitHub…');
+  repoStatus('A procurar gravações…');
   try{
-    const files=await repositorioVozes.listar(force,revision);
+    const [vozes,grupo]=await Promise.allSettled([
+      repositorioVozes.listar(force,revision),
+      invite ? (cameraIndex||repositorioVozes.camaras(invite)) : {files:[],revision:''}
+    ]);
+    const anteriores=catalog.flat();
+    const publicas=vozes.status==='fulfilled'?vozes.value:anteriores.filter(f=>!f.camera);
+    const privadas=grupo.status==='fulfilled'?grupo.value.files:anteriores.filter(f=>f.camera);
+    const files=[...privadas,...publicas].sort((a,b)=>b.order.localeCompare(a.order)||b.name.localeCompare(a.name));
     if(busy||$('publish-dialog').open)return;
     const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===duration));
     const updated=groups.some((g,i)=>g.map(audioKey).join('|')!==catalog[i].map(audioKey).join('|'));
@@ -683,17 +748,23 @@ async function syncRemote(force=false,revision=''){
       const chosen=selections.get(slotKey(i));
       const f=g.find(t=>audioKey(t)===chosen)||g[0];
       if(!cache.has(slotKey(i))||chosen){
-        repoStatus('A obter a voz de '+label(i)+'…');
+        repoStatus('A obter a gravação de '+label(i)+'…');
         try{await loadPublished(f)}catch{issues.push(label(i))}
       }
     }
     if(busy||$('publish-dialog').open)return;
-    if(revision&&!issues.length)workerRevision=revision;
+    if(revision&&!issues.length&&vozes.status==='fulfilled')workerRevision=revision;
+    if(!issues.length&&grupo.status==='fulfilled')cameraRevision=grupo.value.revision;
+    const validKeys=new Set(files.map(audioKey));
+    for(const key of published.keys())if(!validKeys.has(key))published.delete(key);
+    for(const [k,key] of selections)if(!validKeys.has(key))selections.delete(k);
     groups.forEach((g,i)=>catalog[i]=g);
     const n=groups.filter(g=>g.length).length;
     if(updated||parts.some((_,i)=>slots[i]!==currentItem(i)))displayRemote();
     if(issues.length)repoStatus('Não foi possível carregar '+issues.join(' e ')+'. Atualiza as vozes ou escolhe outra versão.',true);
-    else repoStatus('GitHub · '+n+' de 3 vozes · '+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}));
+    else if(grupo.status==='rejected')repoStatus(grupo.reason?.name==='Error'?grupo.reason.message:'Não consegui atualizar os vídeos privados. Volta a abrir a tua ligação individual',true);
+    else if(vozes.status==='rejected')repoStatus('Não foi possível consultar os áudios públicos. Podes usar as gravações que já estão disponíveis',true);
+    else repoStatus((invite?'Grupo · ':'GitHub · ')+n+(invite?' de 3 gravações · ':' de 3 vozes · ')+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}));
   }catch(e){
     repoStatus(e.name==='Error'?e.message:'O GitHub não respondeu. Podes gravar localmente e tentar atualizar mais tarde.',true);
   }finally{
@@ -706,13 +777,14 @@ function sourceSelect(i,element){
   const group=catalog[i],local=cache.get(slotKey(i));
   if(!group.length||(!local&&group.length===1&&slots[i]?.remote))return;
   const select=document.createElement('select');
-  select.className='source';select.setAttribute('aria-label','Escolher voz de '+label(i));
+  select.className='source';select.setAttribute('aria-label','Escolher gravação de '+label(i));
   if(local)select.add(new Option('Usar a minha gravação local',''));
-  if(!local&&!slots[i])select.add(new Option('Escolher versão do GitHub…',''));
+  if(!local&&!slots[i])select.add(new Option('Escolher versão…',''));
   group.forEach((f,j)=>{
     let date=f.name.match(/-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\d{3}Z\./);
     const stamp=date?date[3]+'/'+date[2]+' · '+date[4]+':'+date[5]+':'+date[6]+' UTC':f.name;
-    const opt=new Option(group.length===1?'Usar a voz do GitHub':'GitHub · '+stamp,audioKey(f));
+    const origem=f.camera?'Grupo · Câmara':'GitHub · Voz';
+    const opt=new Option(group.length===1?origem:origem+' · '+stamp,audioKey(f));
     opt.title=f.name;select.add(opt);
   });
   select.value=slots[i]?.remote||'';
@@ -732,35 +804,42 @@ function sourceSelect(i,element){
   element.append(select);
 }
 function publication(i,item,url){
-  if(item.blob.size>repositorioVozes.MAX){
+  const camera=!!item.camera||item.blob.type.startsWith('video/');
+  if(!camera&&item.blob.size>repositorioVozes.MAX){
     message('O ficheiro ultrapassa os 25 MiB aceites pelo GitHub no navegador. Grava no estúdio ou importa uma versão comprimida',true);
     return;
   }
   const stamp=new Date().toISOString().replace(/[-:.]/g,'');
   const filename=trackName(i)+'-'+stamp+'.'+ext(item.blob);
-  pendingPublication={i,item};
-  $('public-title').textContent='Publicar voz de '+label(i);
-  $('public-detail').textContent='Vídeo de '+(duration*3/60)+' minutos · Áudio de '+clock(Math.round(item.seconds))+
+  pendingPublication={i,item,camera};
+  $('public-title').textContent=(camera?'Partilhar a gravação de ':'Publicar voz de ')+label(i);
+  $('public-warning').classList.toggle('private',camera);
+  $('public-warning').textContent=camera?
+    'Quem tiver uma das três ligações individuais pode ver e descarregar a tua imagem e a tua voz. O vídeo fica fora do GitHub':
+    'Qualquer pessoa poderá ouvir ou descarregar esta gravação. Mesmo que a apagues, pode ficar uma cópia no histórico do GitHub';
+  $('public-detail').textContent=(camera?'Câmara e microfone':'Só voz')+' · '+clock(Math.round(item.seconds))+
     (item.quiet?' · Verifica o som antes de publicar':item.seconds<duration-1?' · Gravação incompleta':'');
-  $('public-file').href=url;
+  if(camera)$('public-file').removeAttribute('href');else $('public-file').href=url;
   $('public-file').download=filename;
   $('published-name').textContent=filename;
-  const tooLarge=item.blob.size>DIRECT_MAX;
+  const tooLarge=item.blob.size>(camera?repositorioVozes.MAX_CAM:DIRECT_MAX);
   const direct=invite&&invitePart===i&&!tooLarge;
-  $('publish-status').textContent=tooLarge?'O envio direto aceita até 12 MiB. Usa o envio manual ou importa um áudio comprimido':
-    direct?'A voz ficará disponível para o grupo assim que o GitHub confirmar o envio':
-    'Para publicares sem conta GitHub, abre a ligação individual de '+label(i)+' neste navegador';
+  $('publish-status').textContent=tooLarge?
+    (camera?'O vídeo ultrapassa os 40 MiB. Grava no estúdio ou importa um vídeo mais pequeno':'O envio direto aceita até 12 MiB. Usa o envio manual ou importa um áudio comprimido'):
+    direct?(camera?'A imagem vai aparecer num círculo no canto inferior direito':'A voz ficará disponível para o grupo assim que o GitHub confirmar o envio'):
+    'Para publicares, abre a ligação individual de '+label(i)+' neste navegador';
   $('publish-status').className=direct?'':'problem';
-  $('manual-upload').open=tooLarge;
+  $('manual-upload').hidden=camera;
+  $('manual-upload').open=!camera&&tooLarge;
   $('publish-progress').hidden=true;
   $('send-voice').disabled=!direct;
   $('send-voice').hidden=!direct;
-  $('send-voice').textContent='Publicar diretamente';
+  $('send-voice').textContent=camera?'Partilhar com o grupo':'Publicar diretamente';
   $('publish-dialog').showModal();
 }
 async function publicarDireto(){
   const pending=pendingPublication;
-  if(publishing||!pending||!invite||invitePart!==pending.i||pending.item.blob.size>DIRECT_MAX)return;
+  if(publishing||!pending||!invite||invitePart!==pending.i||pending.item.blob.size>(pending.camera?repositorioVozes.MAX_CAM:DIRECT_MAX))return;
   const button=$('send-voice'),status=$('publish-status'),progress=$('publish-progress');
   publishing=true;
   button.disabled=true;progress.hidden=false;progress.removeAttribute('value');
@@ -768,7 +847,7 @@ async function publicarDireto(){
   status.className='';status.textContent='A publicar a gravação…';
   let result;
   try{
-    result=await repositorioVozes.publicar(ids[pending.i],invite,pending.item.blob);
+    result=await repositorioVozes.publicar(ids[pending.i],invite,pending.item.blob,pending.camera);
   }catch(error){
     status.className='problem';
     status.textContent=error?.name==='TimeoutError'?'O envio demorou demasiado. Atualiza as vozes antes de voltares a tentar':
@@ -778,10 +857,10 @@ async function publicarDireto(){
   }finally{
     publishing=false;
     progress.hidden=true;button.disabled=false;
-    $('close-publish').disabled=false;$('manual-upload').hidden=false;
+    $('close-publish').disabled=false;$('manual-upload').hidden=pending.camera;
   }
   $('publish-dialog').close();
-  message('Voz de '+label(pending.i)+' publicada no GitHub');
+  message(pending.camera?'Gravação de '+label(pending.i)+' partilhada com o grupo':'Voz de '+label(pending.i)+' publicada no GitHub');
   await syncRemote(true,result.commit);
 }
 $('publish-dialog').oncancel=e=>{if(publishing)e.preventDefault()};
@@ -794,12 +873,16 @@ window.addEventListener('focus',()=>{checkWorkerRevision();syncRemote()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRemote()});
 setInterval(()=>syncRemote(),180000);
 async function checkWorkerRevision(){
-  if(checkingWorker||checking||document.hidden||busy||!video.readyState||$('publish-dialog').open||Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
+  if(checkingWorker||checking||document.hidden||busy||!video.readyState||$('publish-dialog').open||aReproduzir())return;
   checkingWorker=true;
   try{
-    const state=await repositorioVozes.estado();
-    const revision=typeof state.revision==='string'?state.revision:'';
-    if(/^[a-f0-9]{40}$/.test(revision)&&revision!==workerRevision)await syncRemote(true,revision);
+    const [state,grupo]=await Promise.all([
+      repositorioVozes.estado().catch(()=>null),
+      invite?repositorioVozes.camaras(invite).catch(()=>null):null
+    ]);
+    const revision=state?.revision||'';
+    const novasVozes=/^[a-f0-9]{40}$/.test(revision)&&revision!==workerRevision;
+    if((novasVozes||(grupo&&grupo.revision!==cameraRevision))&&!aReproduzir())await syncRemote(true,revision,grupo);
   }catch{}
   finally{checkingWorker=false}
 }

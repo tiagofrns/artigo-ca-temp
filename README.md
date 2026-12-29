@@ -10,15 +10,15 @@
 
 ## Como gravar
 
-1. Abre a ligação individual que o Tiago te enviou. Os links da tabela servem para ensaiar. Só a ligação individual te permite publicar sem conta GitHub
-2. Clica em **Gravar a minha parte**, permite o acesso ao microfone e espera três segundos
-3. Ouve a gravação. Se quiseres partilhá-la, escolhe **Publicar voz** e confirma em **Publicar diretamente**. O áudio segue para [audios](audios)
-4. As vozes aparecem automaticamente. Para consultar a pasta de imediato, clica em **Atualizar vozes**. Se houver várias versões, escolhe uma junto ao leitor
-5. Com as três vozes selecionadas, clica em **Montar vídeo final** e depois em **Descarregar MP4**. Confirma o som nas passagens de palavra aos 6 e aos 12 minutos
+1. Abre a tua ligação individual. Os links da tabela são para ensaiar e não dão acesso aos vídeos do grupo
+2. Mantém **Gravar com câmara** selecionado e carrega em **Gravar a minha parte**. Permite o acesso à câmara e ao microfone. Tens três segundos para te enquadrares no círculo
+3. Revê a gravação e escolhe **Publicar para o grupo**. Confirma em **Partilhar com o grupo**. O vídeo e a voz ficam juntos no armazenamento privado do serviço, fora do GitHub
+4. As gravações dos outros aparecem automaticamente. Para as consultar de imediato, escolhe **Atualizar gravações**. Se houver várias versões, seleciona uma junto ao leitor. Para retirar uma versão tua, seleciona a cópia do grupo e usa **Apagar do grupo**
+5. Com as três gravações selecionadas, escolhe **Montar vídeo final**. Mantém o separador aberto até aparecer **Descarregar MP4**. O círculo no canto inferior direito acompanha a pessoa que fala e muda aos 6 e aos 12 minutos
 
-Qualquer pessoa pode ouvir as vozes publicadas e podem ficar cópias no histórico do GitHub. Para montar o vídeo sem publicar a voz de ninguém, usa **Importar pasta** com os três ficheiros de áudio
+Se desmarcares a câmara, podes gravar só a voz. A opção **Publicar voz** continua a enviar esse áudio para o [repositório público](audios), onde qualquer pessoa o pode ouvir e descarregar. Para uma montagem sem envios, usa **Importar pasta** com as três gravações
 
-Guarda a tua ligação individual. Se recarregares a página, volta a abrir essa ligação no mesmo navegador para publicar a gravação local. O botão **Copiar ligação de ensaio** partilha apenas a posição no vídeo
+Guarda a tua ligação individual em privado. Qualquer pessoa com uma das três ligações pode ver e descarregar as gravações do grupo. Se recarregares a página, volta a abrir a tua ligação no mesmo navegador. O botão **Copiar ligação de ensaio** partilha apenas a posição no vídeo
 
 ## Artigo
 
