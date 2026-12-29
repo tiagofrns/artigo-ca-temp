@@ -1,0 +1,15 @@
+# Gravações e ficheiros pessoais
+*.mp4
+!video/Como-emitir-uma-CBDC.mp4
+*.ogg
+*.webm
+*.m4a
+*.wav
+*.flac
+*.mp3
+*.aac
+*.zip
+*.docx
+*.pdf
+.env*
+.DS_Store
