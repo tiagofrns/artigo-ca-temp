@@ -12,12 +12,12 @@ const repositorioVozes = (() => {
   function arquivo(item){
     const nome=item.name;
     if(item.type!=='file'||item.size>MAX||item.size<1||!/^[a-f0-9]{40}$/i.test(item.sha))return null;
-    const m=/^CBDC-(18|20)min-([123])-(Tiago-Fernandes|Rhyan-Jackson|Pedro-Marques)(?:-(\d{8}T\d{9}Z))?(?: ?\((\d+)\))?\.(webm|m4a|mp4|ogg|oga|aac|mp3|wav|flac)$/i.exec(nome);
+    const m=/^CBDC-18min-([123])-(Tiago-Fernandes|Rhyan-Jackson|Pedro-Marques)(?:-(\d{8}T\d{9}Z))?(?: ?\((\d+)\))?\.(webm|m4a|mp4|ogg|oga|aac|mp3|wav|flac)$/i.exec(nome);
     if(!m)return null;
-    const i=Number(m[2])-1;
-    if(nomes[i].toLowerCase()!==m[3].toLowerCase())return null;
-    return {i,duration:Number(m[1])*20,name:nome,sha:item.sha,size:item.size,
-      order:(m[4]||'')+String(m[5]||0).padStart(6,'0'),type:tipos[m[6].toLowerCase()]};
+    const i=Number(m[1])-1;
+    if(nomes[i].toLowerCase()!==m[2].toLowerCase())return null;
+    return {i,duration:360,name:nome,sha:item.sha,size:item.size,
+      order:(m[3]||'')+String(m[4]||0).padStart(6,'0'),type:tipos[m[5].toLowerCase()]};
   }
   async function listar(forcar){
     if(!forcar&&ultimoIndice&&Date.now()-ultima<45000)return ultimoIndice;

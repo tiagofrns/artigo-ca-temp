@@ -4,9 +4,11 @@
 body,h1,h2,p{margin:0}
 body{line-height:1.4}
 main{width:min(1408px,100%);margin:auto;padding:23px 34px 46px}
-header,.ritmo,.section-top,.tools,.scene-head,.line,.subnav,#result,.actions,.voice,.buttons{display:flex;align-items:center;gap:12px}
+header,.section-top,.tools,.scene-head,.line,.subnav,#result,.actions,.voice,.buttons{display:flex;align-items:center;gap:12px}
 header,.section-top,.scene-head,.line,.subnav,#result,.voice{justify-content:space-between}
 header{margin-bottom:20px}
+.duracao{font-size:15px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+.duracao strong{color:var(--text);font-weight:600}
 h1{font-size:clamp(25px,2.1vw,33px);letter-spacing:-.7px;line-height:1.2}
 header p{font-size:15px;margin-top:3px;color:var(--sub)}
 h2{font-size:22px;letter-spacing:-.35px;line-height:1.2}
@@ -17,7 +19,7 @@ button:hover:enabled,select:hover:enabled,.actions a:hover{color:var(--blue);bor
 :focus-visible{outline:3px solid #7ba7ff;outline-offset:3px}
 select{max-width:100%;min-width:0;padding:9px 27px 9px 11px;text-overflow:ellipsis}
 select option{color:var(--text)}
-.ritmo label,.subnav{font-size:14px;color:var(--sub)}
+.subnav{font-size:14px;color:var(--sub)}
 .primary{background:var(--blue);color:white;border-color:var(--blue);text-align:center;padding:11px 18px;font-size:15px}
 .primary:hover:enabled,a.primary:hover{background:#0b3fa6;color:#fff}
 #part-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
@@ -94,14 +96,14 @@ body.gravando .frame{margin:auto}
  main{padding:16px 21px 40px}.layout{grid-template-columns:minmax(0,1.28fr) minmax(340px,1fr);gap:12px}
  .part-button{flex-wrap:wrap;gap:4px 8px;padding:10px 12px}.part-button small{margin-left:0;flex-basis:100%}
  .voice{grid-template-columns:minmax(145px,1fr) minmax(0,1.4fr)}.actions{grid-column:1/-1;justify-content:flex-start}
- .ritmo{flex-direction:column;align-items:start;gap:4px}
+
 }
 @media(max-width:800px){
  main{max-width:670px;padding:13px 12px 30px}
  header{gap:7px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
- header p{display:none}.ritmo{flex-direction:row;align-items:center;gap:8px}
- .ritmo select{font-size:13px;padding:6px 12px 6px 8px}
- .ritmo label{font-size:12px}
+ header p{display:none}.duracao{font-size:13px}
+
+
  .layout{display:flex;flex-direction:column;gap:12px}
  .script,.film,#takes,details{border-radius:8px}
  #part-tabs{gap:6px;margin-bottom:10px}

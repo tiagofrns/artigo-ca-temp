@@ -2,24 +2,24 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const data=JSON.parse($('rehearsal-data').textContent);
-const video=$('video'), ritmo=$('ritmo'), record=$('record'), hold=$('hold'), stop=$('stop');
-const parts=data.parts, base=data.partSeconds, total=data.totalSeconds;
+const video=$('video'), record=$('record'), hold=$('hold'), stop=$('stop');
+const parts=data.parts, total=data.totalSeconds;
 const scenes=parts.flatMap(p=>p.scenes);
 const pad=n=>String(n).padStart(2,'0');
 const clock=sec=>{const s=Math.floor(Math.max(0,sec)+.0001);return pad(Math.floor(s/60))+':'+pad(s%60)};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-let duration=400, part=0, playing=0, prev=-1, busy='load', rec=null, frame=0, exporter=null, downloadURL='';
+const duration=data.partSeconds, phraseSeconds=data.sceneSeconds/2;
+let part=0, playing=0, prev=-1, busy='load', rec=null, frame=0, exporter=null, downloadURL='';
 let storage=null, slots=[null,null,null], urls=[];
 const cache=new Map();
-const toReal=sec=>sec*duration/base;
 const slotKey=i=>duration+'-'+i;
 const label=i=>data.speakers[i];
 const range=i=>clock(i*duration)+' – '+clock((i+1)*duration);
 const trackName=i=>'CBDC-'+duration*3/60+'min-'+(i+1)+'-'+label(i).replaceAll(' ','-');
-const say=(s,cl='')=>{$('status').textContent=s;$('status').className=cl};
+const say=(s,cl='')=>{$('status').textContent=s.replace(/\.$/,'');$('status').className=cl};
 function message(s='',error=false){
   $('message').hidden=!s;
-  $('message').textContent=s;
+  $('message').textContent=s.trim().replace(/\.$/,'');
   $('message').className=error?'error':'';
 }
 function controls(){
@@ -27,7 +27,7 @@ function controls(){
   $('repo-refresh').disabled=lock||checking;
   document.querySelectorAll('.source').forEach(el=>el.disabled=lock);
   $('folder').disabled=lock;$('invite').disabled=lock;
-  [ritmo,$('scene-select'),$('prev'),$('next'),$('pause-toggle'),...document.querySelectorAll('.part-button,.actions button,.scene-button')].forEach(b=>b.disabled=lock);
+  [$('scene-select'),$('prev'),$('next'),$('pause-toggle'),...document.querySelectorAll('.part-button,.actions button,.scene-button')].forEach(b=>b.disabled=lock);
   record.disabled=lock;
   $('export').disabled=lock||slots.some(s=>!s);
   document.querySelectorAll('.voice audio').forEach(el=>{
@@ -44,7 +44,7 @@ function controls(){
   stop.textContent=getting?'Cancelar':'Terminar';
   hold.textContent=rec?.paused?'Retomar':'Pausa';
   $('meter').hidden=!rec||rec.finishing;
-  $('mic-hint').textContent=rec?(rec.paused?'A voz e o vídeo estão em pausa.':'A gravação termina no fim desta parte.'):'A gravação começa no início da parte, após 3 segundos.';
+  $('mic-hint').textContent=rec?(rec.paused?'Gravação e vídeo em pausa':'A gravação para ao fim dos seis minutos'):'Tens três segundos para te preparar antes de começares a falar';
   record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
   if(!rec)$('rec-time').textContent=clock(duration);
 }
@@ -54,18 +54,18 @@ function tabs(){
     const b=document.createElement('button');b.type='button';b.className='part-button';b.dataset.part=i;
     b.innerHTML='<span class="num">'+pad(i+1)+'</span><strong></strong><small></small>';
     b.querySelector('strong').textContent=label(i);b.querySelector('small').textContent=range(i);
-    b.onclick=()=>jump(i*base);
+    b.onclick=()=>jump(i*duration);
     $('part-tabs').append(b);
     const group=document.createElement('optgroup');group.label=label(i);
     v.scenes.forEach((s,j)=>{
       const option=document.createElement('option');
       option.value=i*data.scenesPerPart+j;
-      option.textContent=clock(i*duration+toReal(j*data.sceneSeconds))+'   '+s.title;
+      option.textContent=clock(i*duration+j*data.sceneSeconds)+'   '+s.title;
       group.append(option);
       const row=document.createElement('button');row.className='scene-button';
       const title=document.createElement('strong');title.textContent=option.textContent;
       const cue=document.createElement('span');cue.textContent=s.visual;
-      row.append(title,cue);row.onclick=()=>{jump(i*base+j*data.sceneSeconds);$('playback').scrollIntoView({block:'nearest'});};
+      row.append(title,cue);row.onclick=()=>{jump(i*duration+j*data.sceneSeconds);$('playback').scrollIntoView({block:'nearest'});};
       $('scene-grid').append(row);
     });
     $('scene-select').append(group);
@@ -73,24 +73,24 @@ function tabs(){
   prev=-1;
 }
 function update(now=video.currentTime){
-  const t=Math.max(0,Math.min(now,rec?(rec.index+1)*base-.001:total-.001));
-  const half=Math.floor(t/(data.sceneSeconds/2));
-  $('time').textContent=clock(toReal(now))+' / '+clock(3*duration);
-  if(rec)$('rec-time').textContent=clock(toReal(Math.max(0,now-rec.index*base)))+' / '+clock(duration);
-  $('position').value=toReal(now);
-  $('position').setAttribute('aria-valuetext',clock(toReal(now)));
-  $('phrase').style.transform='scaleX('+((t%10)/10)+')';
+  const t=Math.max(0,Math.min(now,rec?(rec.index+1)*duration-.001:total-.001));
+  const half=Math.floor(t/phraseSeconds);
+  $('time').textContent=clock(now)+' / '+clock(3*duration);
+  if(rec)$('rec-time').textContent=clock(Math.max(0,now-rec.index*duration))+' / '+clock(duration);
+  $('position').value=now;
+  $('position').setAttribute('aria-valuetext',clock(now));
+  $('phrase').style.transform='scaleX('+((t%phraseSeconds)/phraseSeconds)+')';
   if(half===prev)return;
   prev=half;
   const n=Math.floor(half/2), scene=scenes[n];
   part=Math.floor(n/data.scenesPerPart);
   $('speaker').textContent=label(part);
-  $('scene-time').textContent='Cena '+pad(scene.number)+' / 20';
+  $('scene-time').textContent='Cena '+pad(scene.number)+' / '+data.scenesPerPart;
   $('scene-title').textContent=scene.title;
   $('current-speech').textContent=half%2?scene.second:scene.first;
   const another=scene.number===data.scenesPerPart;
   const prefix=another&&part<2?label(part+1)+' · ':'';
-  $('next-speech').textContent=half%2?(rec&&another?'Fim da gravação desta parte.':prefix+(scenes[n+1]?.first||'Fim da apresentação.')):scene.second;
+  $('next-speech').textContent=half%2?(rec&&another?'Fim da tua parte':prefix+(scenes[n+1]?.first||'Fim da apresentação')):scene.second;
   $('scene-select').value=String(n);
   document.querySelectorAll('.scene-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===n)));
   document.querySelectorAll('.part-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===part)));
@@ -100,17 +100,17 @@ function jump(t){
   if(busy)return;
   video.pause();
   const pos=Math.max(0,Math.min(total-data.sceneSeconds,t));
-  video.currentTime=pos+(pos%base? .27:0);
-  playing=Math.floor(pos/base);update(pos);
+  video.currentTime=pos+(pos%duration? .27:0);
+  playing=Math.floor(pos/duration);update(pos);
   say('Pronto a gravar');
 }
 function sync(){
-  const end=(rec?rec.index+1:playing+1)*base;
+  const end=(rec?rec.index+1:playing+1)*duration;
   if(rec?.started && !rec.finishing && video.currentTime>=end-.005){finish(rec);return;}
   if(!rec && $('pause-toggle').checked && !video.paused && !video.seeking && end<total && video.currentTime>=end){
     video.pause();video.currentTime=end;
-    say('Parte '+(playing+1)+' terminada.');
-    playing=Math.floor(end/base);
+    say('Parte '+(playing+1)+' terminada');
+    playing=Math.floor(end/duration);
   }
   update();
 }
@@ -128,8 +128,8 @@ $('play').onclick=togglePlay;
 video.onclick=togglePlay;
 $('position').oninput=e=>{
   if(rec)return;
-  const time=Number(e.target.value)*base/duration;
-  playing=Math.min(2,Math.floor(time/base));
+  const time=Number(e.target.value);
+  playing=Math.min(2,Math.floor(time/duration));
   video.currentTime=time;update(time);
 };
 $('full').onclick=async()=>{
@@ -143,28 +143,28 @@ $('full').onclick=async()=>{
 };
 function applySpeed(){
   $('position').max=duration*3;
-  video.defaultPlaybackRate=base/duration;
-  video.playbackRate=base/duration;
+  video.defaultPlaybackRate=1;
+  video.playbackRate=1;
 }
 video.onloadedmetadata=()=>{applySpeed();update()};
 video.onplay=()=>{
   playIcon(false);
   if(rec && (!rec.started||rec.paused||rec.finishing)){video.pause();return;}
   document.querySelectorAll('audio').forEach(a=>a.pause());
-  if(!rec){playing=Math.min(2,Math.floor(video.currentTime/base));say('A ensaiar');}
+  if(!rec){playing=Math.min(2,Math.floor(video.currentTime/duration));say('A ensaiar');}
   applySpeed();cancelAnimationFrame(frame);frame=requestAnimationFrame(loop);
 };
-video.onratechange=()=>{if(Math.abs(video.playbackRate-base/duration)>.00001) applySpeed()};
+video.onratechange=()=>{if(Math.abs(video.playbackRate-1)>.00001) applySpeed()};
 video.onpause=()=>{
   playIcon(true);
   if(rec?.started&&!rec.paused&&!rec.finishing){
-    if(video.currentTime>=(rec.index+1)*base-.04||video.ended)finish(rec);
+    if(video.currentTime>=(rec.index+1)*duration-.04||video.ended)finish(rec);
     else pauseTake();
   } else if(!rec&&$('status').textContent==='A ensaiar')say('Em pausa');
 };
-video.onseeking=()=>{if(!rec)playing=Math.min(2,Math.floor(video.currentTime/base));update()};
+video.onseeking=()=>{if(!rec)playing=Math.min(2,Math.floor(video.currentTime/duration));update()};
 video.ontimeupdate=sync;
-video.onended=()=>{if(rec)finish(rec);else{say('Fim da apresentação.');update()}};
+video.onended=()=>{if(rec)finish(rec);else{say('Fim da apresentação');update()}};
 video.onerror=()=>{say('Não foi possível abrir o vídeo. Verifica a ligação e atualiza a página.','error');if(rec)finish(rec)};
 $('scene-select').onchange=e=>jump(Number(e.target.value)*data.sceneSeconds);
 $('prev').onclick=()=>jump((Number($('scene-select').value)-1)*data.sceneSeconds);
@@ -175,19 +175,11 @@ document.addEventListener('keydown',e=>{
   if(rec){if(!hold.hidden)hold.click();return}
   if(!busy)togglePlay()
 });
-function showPace(){
+function showLocalTakes(){
   catalog.forEach((g,i)=>catalog[i]=[]);
   slots=parts.map((_,i)=>cache.get(slotKey(i))||null);
   video.pause();applySpeed();tabs();update();rows();controls();
 }
-ritmo.onchange=()=>{
-  if(busy)return;
-  duration=Number(ritmo.value);resetResult();showPace();
-  say(duration===360?'Ritmo mais rápido · 9 s por fala':'Ritmo original · 10 s por fala');
-  message('As gravações de 18 e 20 minutos são guardadas em separado.');
-  syncRemote(true);
-};
-// Só as gravações deste navegador são visíveis aqui. Uma por ritmo e por orador.
 function storageWarning(){
   $('storage').className='error';
   $('storage').textContent='O navegador não permitiu guardar as vozes de forma persistente. Descarrega cada áudio antes de fechar ou atualizar esta página.';
@@ -202,13 +194,13 @@ async function loadStorage(){
       req.onsuccess=()=>ok(req.result);
     });
     storage=db;
-    await Promise.all([360,400].flatMap(d=>parts.map((_,i)=>new Promise((ok,no)=>{
-      const k=d+'-'+i,req=db.transaction('vozes').objectStore('vozes').get(k);
+    await Promise.all(parts.map((_,i)=>new Promise((ok,no)=>{
+      const k=slotKey(i),req=db.transaction('vozes').objectStore('vozes').get(k);
       req.onsuccess=()=>{if(req.result?.blob?.size)cache.set(k,req.result);ok()};
       req.onerror=()=>no(req.error);
-    }))));
+    })));
   }catch{storage=null;storageWarning()}
-  finally{showPace()}
+  finally{showLocalTakes()}
 }
 function resetResult(){
   $('result').hidden=true;$('download').removeAttribute('href');
@@ -288,7 +280,7 @@ function rows(){
     if(item&&!item.remote){
       const del=document.createElement('button');del.className='delete';del.textContent='Apagar';
       del.onclick=async()=>{
-        if(busy||!confirm('Apagar a gravação de '+label(i)+' deste ritmo?'))return;
+        if(busy||!confirm('Apagar a gravação de '+label(i)+' deste navegador?'))return;
         busy='delete';controls();await commit(i,null);busy='';controls();message('Gravação apagada.');
       };a.append(del);
     }
@@ -312,13 +304,12 @@ async function importTake(i,file){
   if(busy)return;
   const match=file.name.match(/^CBDC-(18|20)min-([123])-/i);
   if(match && (Number(match[1])!==3*duration/60||Number(match[2])!==i+1)){
-    message('Este ficheiro pertence a '+label(Number(match[2])-1)+' no ritmo de '+match[1]+' minutos. Escolhe essa duração e essa linha.',true);return;
+    message(Number(match[1])!==total/60?'Escolhe a gravação feita para o vídeo de 18 minutos':'Importa este ficheiro na linha de '+label(Number(match[2])-1),true);return;
   }
   busy='import';controls();message('A verificar o áudio de '+label(i)+'…');
   try{
     const take=await inspect(file);
-    if(take.seconds>duration+1)throw new Error('O áudio dura '+clock(take.seconds)+'. Neste ritmo, a parte deve ter até '+clock(duration)+'.');
-    if(duration===400&&Math.abs(take.seconds-360)<.75&&!match&&!confirm('O áudio tem 6 minutos. É do ritmo de 18 minutos? Se for, cancela e muda de ritmo. Continuar com 40 segundos de silêncio no fim?')){message('Importação cancelada.');return}
+    if(take.seconds>duration+1)throw new Error('O áudio dura '+clock(take.seconds)+'. Cada pessoa tem até '+clock(duration)+'.');
     if(cache.has(slotKey(i))&&!confirm('Substituir a voz local de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
     await commit(i,take);
     message(take.quiet?'O áudio parece estar em silêncio. Confirma a gravação antes de exportar.':
@@ -335,8 +326,8 @@ function release(s){
 function restore(s){
   if(rec!==s)return;
   rec=null;busy='';$('count').hidden=true;
-  video.pause();video.muted=false;video.currentTime=s.index*base;
-  prev=-1;update(s.index*base);controls();
+  video.pause();video.muted=false;video.currentTime=s.index*duration;
+  prev=-1;update(s.index*duration);controls();
 }
 function cancelTake(s,why){
   if(rec!==s)return;
@@ -373,7 +364,7 @@ async function startTake(){
   video.pause();message();
   const s={index:part, chunks:[], started:false, paused:false,finishing:false};
   busy='record';rec=s;
-  video.muted=true;video.currentTime=s.index*base;applySpeed();prev=-1;update(s.index*base);
+  video.muted=true;video.currentTime=s.index*duration;applySpeed();prev=-1;update(s.index*duration);
   controls();say('A pedir acesso ao microfone…');
   try{
     try{s.ac=new AudioContext();s.ac.resume().catch(()=>{});}catch{}
@@ -423,7 +414,7 @@ async function finish(s){
   if(!s||s!==rec||s.finishing)return;
   if(!s.started){cancelTake(s,s.problem?'O microfone foi desligado.':'');return}
   s.finishing=true;video.pause();controls();say('A guardar a voz…');
-  const elapsed=toReal(video.currentTime-s.index*base);
+  const elapsed=video.currentTime-s.index*duration;
   if(s.mr.state!=='inactive')s.mr.stop();
   await s.done;
   release(s);
@@ -440,7 +431,7 @@ async function finish(s){
     else if(item.quiet)say('Confirma o som da gravação antes de a usar.','error');
     else if(item.seconds<duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
     else say('Parte gravada · '+clock(duration));
-    message('Podes ouvir e descarregar a voz de '+label(s.index)+' na lista abaixo.');
+    message('Podes ouvir a voz de '+label(s.index)+' em «Gravações»');
   }catch(e){say(e.message,'error')}
   finally{restore(s)}
 }
@@ -530,7 +521,7 @@ async function importFolder(files){
     groups[tag.i].push(file);
   }
   if(!groups.some(g=>g.length)){
-    message(other?'Só encontrei gravações do outro ritmo. Muda a duração do vídeo e volta a importar a pasta.':'Não encontrei vozes com nomes reconhecíveis. Usa «Importar voz» na linha de cada pessoa.',true);
+    message(other?'Esta pasta só tem gravações de outra duração. Escolhe as do vídeo de 18 minutos':'Não encontrei vozes com nomes reconhecíveis. Usa «Importar voz» na linha de cada pessoa.',true);
     return;
   }
   video.pause();busy='pasta';controls();
@@ -549,9 +540,6 @@ async function importFolder(files){
       try{
         const t=await inspect(file);
         if(t.seconds>duration+1){problems.push(label(i)+' ultrapassa '+clock(duration)+'.');continue}
-        if(duration===400&&!classify(file).d&&Math.abs(t.seconds-360)<1){
-          problems.push(label(i)+' tem 6 minutos. Confirma o ritmo e importa essa voz em separado.');continue;
-        }
         selected.push([i,t]);
         if(t.quiet)problems.push('Verifica o volume de '+label(i)+'.');
         if(t.seconds<duration-1)problems.push('A gravação de '+label(i)+' está incompleta.');
@@ -561,7 +549,7 @@ async function importFolder(files){
     const missing=slots.flatMap((t,i)=>t?[]:[label(i)]);
     if(missing.length)problems.push('Ainda sem voz de '+missing.join(' e ')+'.');
     const summary=selected.length+' '+(selected.length===1?'voz importada.':'vozes importadas.');
-    const extra=other?' Os ficheiros do outro ritmo ficaram de fora.':'';
+    const extra=other?' Ignorei os ficheiros de outra duração.':'';
     message(summary+extra+' '+(problems.length?problems.join(' '):'Podes montar o vídeo final.'),problems.length>0);
   }finally{busy='';controls()}
 }
@@ -572,20 +560,14 @@ folderInput.onchange=()=>{
 };
 
 const ids=['tiago','rhyan','pedro'];
-function inviteTarget(){
-  const m=location.hash.match(/^#(tiago|rhyan|pedro)-(18|20)$/);
-  return m?{index:ids.indexOf(m[1]),duration:m[2]==='18'?360:400}:null;
-}
 function applyTarget(){
   if(busy)return;
-  const to=inviteTarget();
-  if(!to)return;
-  const changed=duration!==to.duration;
-  if(changed){
-    duration=to.duration;ritmo.value=String(duration);resetResult();showPace();
-  }
-  jump(to.index*base);
-  if(changed)syncRemote(true);
+  // As ligações antigas continuam a abrir a pessoa certa.
+  const m=location.hash.match(/^#(tiago|rhyan|pedro)(?:-(?:18|20))?$/);
+  if(!m)return;
+  const index=ids.indexOf(m[1]);
+  if(m[0]!=='#'+m[1]+'-18')history.replaceState(null,'','#'+m[1]+'-18');
+  jump(index*duration);
 }
 window.addEventListener('hashchange',applyTarget);
 $('invite').onclick=async()=>{
@@ -636,7 +618,7 @@ function currentItem(i){
   return (f?published.get(audioKey(f)):null)||local||null;
 }
 function repoStatus(text,problem=false){
-  $('repo-status').textContent=text;
+  $('repo-status').textContent=text.replace(/\.$/,'');
   $('repo-status').className=problem?'problem':'';
 }
 function displayRemote(){
@@ -659,18 +641,17 @@ async function syncRemote(force=false){
   if(checking||busy||document.hidden||!video.readyState||$('publish-dialog').open)return;
   if(!force&&Date.now()-refreshTime<45000)return;
   if(!force&&Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
-  const d=duration;
   checking=true;refreshTime=Date.now();
   $('repo-refresh').disabled=true;
   repoStatus('A procurar vozes no GitHub…');
   try{
     const files=await repositorioVozes.listar(force);
-    if(duration!==d||busy||$('publish-dialog').open)return;
-    const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===d));
+    if(busy||$('publish-dialog').open)return;
+    const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===duration));
     const updated=groups.some((g,i)=>g.map(audioKey).join('|')!==catalog[i].map(audioKey).join('|'));
     const issues=[];
     for(const [i,g] of groups.entries()){
-      if(duration!==d||busy||$('publish-dialog').open)return;
+      if(busy||$('publish-dialog').open)return;
       if(!g.length)continue;
       const chosen=selections.get(slotKey(i));
       const f=g.find(t=>audioKey(t)===chosen)||g[0];
@@ -679,19 +660,18 @@ async function syncRemote(force=false){
         try{await loadPublished(f)}catch{issues.push(label(i))}
       }
     }
-    if(duration!==d||busy||$('publish-dialog').open)return;
+    if(busy||$('publish-dialog').open)return;
     groups.forEach((g,i)=>catalog[i]=g);
     const n=groups.filter(g=>g.length).length;
     if(updated||parts.some((_,i)=>slots[i]!==currentItem(i)))displayRemote();
     if(issues.length)repoStatus('Não foi possível carregar '+issues.join(' e ')+'. Atualiza as vozes ou escolhe outra versão.',true);
-    else repoStatus('GitHub · '+n+' de 3 vozes para '+(d*3/60)+' min · '+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}));
+    else repoStatus('GitHub · '+n+' de 3 vozes · '+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}));
   }catch(e){
     repoStatus(e.name==='Error'?e.message:'O GitHub não respondeu. Podes gravar localmente e tentar atualizar mais tarde.',true);
   }finally{
     checking=false;
     $('repo-refresh').disabled=!!busy;
-    if(duration!==d&&!busy)syncRemote(true);
-    else if(busy)repoStatus('Atualiza as vozes quando terminares.');
+    if(busy)repoStatus('Atualiza as vozes quando terminares.');
   }
 }
 function sourceSelect(i,element){
@@ -732,7 +712,7 @@ function publication(i,item,url){
   const filename=trackName(i)+'-'+stamp+'.'+ext(item.blob);
   $('public-title').textContent='Publicar voz de '+label(i);
   $('public-detail').textContent='Vídeo de '+(duration*3/60)+' minutos · Áudio de '+clock(Math.round(item.seconds))+
-    (item.quiet?' · Verifica o som antes de publicar.':item.seconds<duration-1?' · A gravação está incompleta.':'');
+    (item.quiet?' · Verifica o som antes de publicar':item.seconds<duration-1?' · Gravação incompleta':'');
   $('public-file').href=url;
   $('public-file').download=filename;
   $('published-name').textContent=filename;
@@ -745,9 +725,6 @@ window.addEventListener('focus',()=>syncRemote());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRemote()});
 setInterval(()=>syncRemote(),180000);
 
-const initial=inviteTarget();
-if(initial){duration=initial.duration;ritmo.value=String(duration)}
-else ritmo.value=String(duration);
 tabs();update();rows();controls();say('A preparar o vídeo…');
 loadStorage().then(loadFilm);
 })();

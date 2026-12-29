@@ -28,7 +28,6 @@ async function montarNoWorker({wasm, video, vozes, duracao, capitulos}) {
     args.push('-f','ffmetadata','-i','capitulos.txt','-filter_complex',filters.join(';'),
       '-map','0:v:0','-map','[voz]','-map_metadata','4','-map_chapters','4',
       '-metadata:s:a:0','language=por','-c:v','copy','-video_track_timescale','30000',
-      ...(duracao===360?['-bsf:v','setts=pts=PTS*9/10:dts=DTS*9/10:duration=DURATION*9/10']:[]),
       '-c:a','aac','-b:a','112k','-threads','1','-movflags','+faststart','final.mp4');
     progress(14,"A preparar as vozes…");
     if (ff.exec(...args)!==0) throw new Error(err.join(' / ') || 'A montagem foi interrompida.');
@@ -41,9 +40,9 @@ async function montarNoWorker({wasm, video, vozes, duracao, capitulos}) {
 // A imagem é mantida na memória para evitar pedidos à rede durante a gravação.
 let videoBase;
 async function prepararVideo(indicar) {
-  const response=await fetch('./video/Como-emitir-uma-CBDC.mp4');
+  const response=await fetch('./video/CBDC-18-min.mp4');
   if(!response.ok)throw new Error('Não foi possível descarregar o vídeo.');
-  const size=Number(response.headers.get('Content-Length'))||30524614;
+  const size=Number(response.headers.get('Content-Length'))||29580784;
   const reader=response.body.getReader(), chunks=[];
   let bytes=0;
   while(true){
