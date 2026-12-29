@@ -96,13 +96,20 @@ function update(now=video.currentTime){
   document.querySelectorAll('.part-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===part)));
   if(!rec)record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
 }
+function showTakeStatus(){
+  if(rec||!video.paused)return;
+  const take=slots[part];
+  if(!take)say('Pronto a gravar');
+  else if(take.quiet)say('Verifica o som da gravação','error');
+  else say((take.seconds<duration-1?'Gravação parcial':'Gravação pronta')+' · '+clock(Math.round(take.seconds)));
+}
 function jump(t){
   if(busy)return;
   video.pause();
   const pos=Math.max(0,Math.min(total-data.sceneSeconds,t));
   video.currentTime=pos+(pos%duration? .27:0);
   playing=Math.floor(pos/duration);update(pos);
-  say('Pronto a gravar');
+  showTakeStatus();
 }
 function sync(){
   const end=(rec?rec.index+1:playing+1)*duration;
@@ -130,7 +137,7 @@ $('position').oninput=e=>{
   if(rec)return;
   const time=Number(e.target.value);
   playing=Math.min(2,Math.floor(time/duration));
-  video.currentTime=time;update(time);
+  video.currentTime=time;update(time);showTakeStatus();
 };
 $('full').onclick=async()=>{
   if(rec)return;
@@ -178,7 +185,7 @@ document.addEventListener('keydown',e=>{
 function showLocalTakes(){
   catalog.forEach((g,i)=>catalog[i]=[]);
   slots=parts.map((_,i)=>cache.get(slotKey(i))||null);
-  video.pause();applySpeed();tabs();update();rows();controls();
+  video.pause();applySpeed();tabs();update();rows();controls();showTakeStatus();
 }
 function storageWarning(){
   $('storage').className='error';
@@ -225,6 +232,7 @@ async function commit(i,value){
     }catch{storage=null;storageWarning()}
   }
   rows();
+  if(i===part)showTakeStatus();
 }
 function ext(blob){
   if(blob.name&&/\.(webm|m4a|mp4|ogg|oga|mp3|wav|flac|aac)$/i.test(blob.name))return blob.name.split('.').pop();
@@ -599,7 +607,7 @@ async function loadFilm(){
       video.src=url;
     });
     $('loading').hidden=true;
-    busy='';controls();say('Pronto a gravar');applyTarget();syncRemote(true);
+    busy='';controls();showTakeStatus();applyTarget();syncRemote(true);
   }catch{
     $('load-text').textContent='Não foi possível carregar o vídeo.';
     $('load-progress').hidden=true;$('retry').hidden=false;
@@ -624,7 +632,9 @@ function repoStatus(text,problem=false){
 function displayRemote(){
   const next=parts.map((_,i)=>currentItem(i));
   if(next.some((t,i)=>t!==slots[i]))resetResult();
+  const changed=next[part]!==slots[part];
   slots=next;rows();controls();
+  if(changed)showTakeStatus();
 }
 async function loadPublished(f){
   const key=audioKey(f);
