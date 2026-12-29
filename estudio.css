@@ -136,7 +136,7 @@ body.gravando .frame{margin:auto}
 #nav{border-top:none;padding-top:2px}
 #video{cursor:pointer}
 .film:fullscreen{background:#fff;border:none;border-radius:0}
-.film:fullscreen .frame{height:calc(100vh - 55px);aspect-ratio:auto}
+.film:fullscreen .frame{width:min(100%,calc((100vh - 55px) * 16 / 9));margin:auto;flex-shrink:0}
 .film:fullscreen #nav,.film:fullscreen .subnav{display:none}
 body.gravando #video{cursor:default}
 body.gravando #transport{display:none}
@@ -203,9 +203,15 @@ body.gravando #transport{display:none}
 @media(max-width:680px){#repo-controls{gap:9px 16px}#repo-status{flex-basis:100%}#publish-dialog{padding:18px}}
 
 /* A pré-visualização mantém a pessoa visível no canto do vídeo durante a gravação */
-#camera-preview{z-index:4;position:absolute;inset:auto;right:1.354167%;bottom:2.407407%;width:10.41667%;height:auto;aspect-ratio:1/1;border:3px solid #fff;border-radius:50%;box-shadow:0 4px 18px #0005;background:#dfe5ee;object-fit:cover;transform:scaleX(-1);pointer-events:none}
+#camera-preview,#take-preview{z-index:4;position:absolute;inset:auto;right:1.354167%;bottom:2.407407%;width:10.41667%;height:auto;aspect-ratio:1/1;border:3px solid #fff;border-radius:50%;box-shadow:0 4px 18px #0005;background:#dfe5ee;object-fit:cover;pointer-events:none}
 .camera-option{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:13px;margin:10px 0 11px;cursor:pointer}
 .camera-option input{accent-color:var(--blue);width:16px;height:16px;margin:0}
 .voice video{display:block;width:100%;max-width:410px;height:auto;max-height:230px;aspect-ratio:16/9;object-fit:contain;background:#111;border-radius:8px}
 @media(max-width:800px){.camera-option{margin:8px 0}.voice video{max-width:none;max-height:260px}}
 #public-warning.private{color:#193d72;background:#edf4ff}
+
+#camera-preview{transform:scaleX(-1)}
+.camera-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.camera-tools button{min-height:32px}
+#check-camera[aria-pressed=true]{color:var(--red)}
+#sound-choice{white-space:nowrap}

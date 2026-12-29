@@ -33,6 +33,107 @@ function message(s='',error=false){
   $('message').textContent=s.trim().replace(/\.$/,'');
   $('message').className=error?'error':'';
 }
+// O relógio do leitor principal determina o orador e o ponto da gravação.
+const takePreview=$('take-preview'), cameraCheck=$('check-camera');
+let shown=null,shownUrl='',playPending=false,playBlocked=false,waiting=false;
+let framing=null,requestingCamera=false,cameraRequest=0;
+const cameraSettings={width:{ideal:480,max:640},height:{ideal:360,max:480},frameRate:{ideal:20,max:20},facingMode:'user'};
+function clearPreview(){
+  takePreview.pause();
+  takePreview.hidden=true;
+  if(shownUrl){
+    takePreview.removeAttribute('src');takePreview.load();URL.revokeObjectURL(shownUrl);
+  }
+  shown=null;shownUrl='';playPending=false;playBlocked=false;
+}
+function preview(now=video.currentTime){
+  if(rec||framing||requestingCamera||busy==='load'||!video.readyState||video.ended){
+    if(shown)clearPreview();
+    return;
+  }
+  const i=Math.min(2,Math.floor(now/duration)),offset=now-i*duration;
+  const item=slots[i];
+  if(!item||offset>=Math.min(duration,item.seconds)){
+    if(shown)clearPreview();
+    return;
+  }
+  if(shown!==item){
+    clearPreview();
+    shown=item;
+    shownUrl=URL.createObjectURL(item.blob);
+    takePreview.src=shownUrl;
+    takePreview.setAttribute('aria-label','Gravação de '+label(i));
+    takePreview.muted=!$('hear-take').checked;
+    takePreview.load();
+  }
+  const playingNow=!video.paused&&!video.seeking&&!waiting;
+  if(!playingNow&&!takePreview.paused)takePreview.pause();
+  if(takePreview.readyState<1)return;
+  const delta=Math.abs(takePreview.currentTime-offset);
+  if(!takePreview.seeking&&delta>(playingNow ? .15 : .035)){
+    try{takePreview.currentTime=offset}catch{}
+  }
+  takePreview.hidden=!item.camera||takePreview.readyState<2||takePreview.ended;
+  if(!playingNow||playPending||playBlocked||!takePreview.paused||takePreview.ended)return;
+  playPending=true;
+  const current=shownUrl;
+  takePreview.play().catch(e=>{
+    if(current!==shownUrl||e.name==='AbortError')return;
+    playBlocked=true;
+    say('Faz pausa e volta a reproduzir para ouvir a gravação','error');
+  }).finally(()=>{if(current===shownUrl)playPending=false});
+}
+for(const event of ['loadedmetadata','loadeddata','seeked','canplay','ended']){
+  takePreview.addEventListener(event,()=>{if(shown)preview()});
+}
+$('hear-take').onchange=()=>{
+  takePreview.muted=!$('hear-take').checked;
+  playBlocked=false;preview();
+};
+function stopFraming(){
+  cameraRequest++;
+  if(!framing&&!requestingCamera)return;
+  requestingCamera=false;
+  framing?.getTracks().forEach(track=>track.stop());
+  framing=null;
+  cameraPreview.srcObject=null;cameraPreview.hidden=true;
+  cameraCheck.textContent='Testar câmara';cameraCheck.setAttribute('aria-pressed','false');
+  recordingHint();preview();
+}
+cameraCheck.onclick=async()=>{
+  if(rec||busy)return;
+  if(framing||requestingCamera){stopFraming();showTakeStatus();return}
+  video.pause();
+  const ticket=++cameraRequest;
+  requestingCamera=true;clearPreview();
+  cameraCheck.textContent='Cancelar';cameraCheck.setAttribute('aria-pressed','true');
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:cameraSettings,audio:false});
+    if(ticket!==cameraRequest||rec||busy||document.hidden){stream.getTracks().forEach(t=>t.stop());if(ticket===cameraRequest)stopFraming();return}
+    requestingCamera=false;framing=stream;
+    cameraPreview.srcObject=stream;cameraPreview.hidden=false;
+    stream.getVideoTracks()[0].addEventListener('ended',()=>{if(framing===stream)stopFraming()});
+    cameraCheck.textContent='Desligar câmara';
+    await cameraPreview.play();
+    if(framing===stream){say('Câmara ligada · Sem gravar');recordingHint()}
+  }catch{
+    if(ticket!==cameraRequest)return;
+    stopFraming();say('Permite o acesso à câmara para veres o enquadramento','error');
+  }
+};
+cameraOption.onchange=()=>{
+  if(!cameraOption.checked)stopFraming();
+  cameraCheck.hidden=!cameraOption.checked;
+  showTakeStatus();
+};
+function recordingHint(){
+  const item=slots[part];
+  $('mic-hint').textContent=rec?(rec.paused?'Gravação e vídeo em pausa':'A gravação para ao fim dos seis minutos'):
+    framing?'A câmara está ligada para enquadrares a imagem. Ainda não estás a gravar':
+    item&&!item.camera?'Esta gravação só tem voz. Grava novamente com a câmara para apareceres no vídeo':
+    item?'Carrega em Reproduzir para veres a gravação no vídeo':
+    'Tens três segundos para te preparar antes de começares a falar';
+}
 function controls(){
   const lock=!!busy;
   $('repo-refresh').disabled=lock||checking;
@@ -48,7 +149,11 @@ function controls(){
   $('play').disabled=!!rec||busy==='load';
   $('position').disabled=!!rec||busy==='load';
   cameraOption.disabled=lock;
-  cameraPreview.hidden=!(rec?.camera&&cameraPreview.srcObject);
+  cameraCheck.disabled=lock;
+  cameraCheck.hidden=!!rec||!cameraOption.checked;
+  cameraPreview.hidden=!(cameraPreview.srcObject&&(rec?.camera||framing));
+  $('sound-choice').hidden=!slots.some(Boolean);
+  preview();
   document.body.classList.toggle('gravando',!!rec);
   const getting=rec && !rec.started;
   record.hidden=!!rec;
@@ -57,7 +162,7 @@ function controls(){
   stop.textContent=getting?'Cancelar':'Terminar';
   hold.textContent=rec?.paused?'Retomar':'Pausa';
   $('meter').hidden=!rec||rec.finishing;
-  $('mic-hint').textContent=rec?(rec.paused?'Gravação e vídeo em pausa':'A gravação para ao fim dos seis minutos'):'Tens três segundos para te preparar antes de começares a falar';
+  recordingHint();
   record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
   if(!rec)$('rec-time').textContent=clock(duration);
 }
@@ -86,6 +191,7 @@ function tabs(){
   prev=-1;
 }
 function update(now=video.currentTime){
+  preview(now);
   const t=Math.max(0,Math.min(now,rec?(rec.index+1)*duration-.001:total-.001));
   const half=Math.floor(t/phraseSeconds);
   $('time').textContent=clock(now)+' / '+clock(3*duration);
@@ -96,7 +202,7 @@ function update(now=video.currentTime){
   if(half===prev)return;
   prev=half;
   const n=Math.floor(half/2), scene=scenes[n];
-  part=Math.floor(n/data.scenesPerPart);
+  part=Math.floor(n/data.scenesPerPart);recordingHint();
   $('speaker').textContent=label(part);
   $('scene-time').textContent='Cena '+pad(scene.number)+' / '+data.scenesPerPart;
   $('scene-title').textContent=scene.title;
@@ -118,6 +224,7 @@ function showTakeStatus(){
 }
 function jump(t){
   if(busy)return;
+  stopFraming();
   video.pause();
   const pos=Math.max(0,Math.min(total-data.sceneSeconds,t));
   video.currentTime=pos+(pos%duration? .27:0);
@@ -141,6 +248,7 @@ function playIcon(paused){
 }
 function togglePlay(){
   if(rec||busy==='load')return;
+  stopFraming();playBlocked=false;
   if(video.paused)video.play().catch(()=>say('Não foi possível iniciar o vídeo.','error'));
   else video.pause();
 }
@@ -167,7 +275,11 @@ function applySpeed(){
   video.playbackRate=1;
 }
 video.onloadedmetadata=()=>{applySpeed();update()};
+video.onwaiting=()=>{waiting=true;takePreview.pause()};
+video.onplaying=()=>{waiting=false;preview()};
+video.onseeked=()=>{if(video.readyState>=2)waiting=false;preview()};
 video.onplay=()=>{
+  stopFraming();playBlocked=false;
   playIcon(false);
   if(rec && (!rec.started||rec.paused||rec.finishing)){video.pause();return;}
   document.querySelectorAll('.voice audio,.voice video').forEach(a=>a.pause());
@@ -176,6 +288,7 @@ video.onplay=()=>{
 };
 video.onratechange=()=>{if(Math.abs(video.playbackRate-1)>.00001) applySpeed()};
 video.onpause=()=>{
+  takePreview.pause();
   playIcon(true);
   if(rec?.started&&!rec.paused&&!rec.finishing){
     if(video.currentTime>=(rec.index+1)*duration-.04||video.ended)finish(rec);
@@ -254,6 +367,8 @@ function ext(blob){
 }
 function rows(){
   $('quantas').textContent=slots.filter(Boolean).length+' de 3';
+  $('sound-choice').hidden=!slots.some(Boolean);
+  preview();
   const root=$('rows');
   root.querySelectorAll('audio,video').forEach(a=>a.pause());
   root.replaceChildren();
@@ -420,7 +535,7 @@ async function startTake(){
   if(busy)return;
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('Este navegador não permite gravar aqui. Abre a página no Chrome ou importa o áudio.','error');return}
   if(video.error||!video.readyState){say('O vídeo ainda não está disponível. Verifica a ligação e atualiza a página.','error');return}
-  video.pause();message();
+  video.pause();stopFraming();clearPreview();message();
   const s={index:part, chunks:[], started:false, paused:false,finishing:false,camera:cameraOption.checked};
   busy='record';rec=s;
   video.muted=true;video.currentTime=s.index*duration;applySpeed();prev=-1;update(s.index*duration);
@@ -428,7 +543,7 @@ async function startTake(){
   try{
     try{s.ac=new AudioContext();s.ac.resume().catch(()=>{});}catch{}
     s.stream=await navigator.mediaDevices.getUserMedia({
-      video:s.camera?{width:{ideal:480,max:640},height:{ideal:360,max:480},frameRate:{ideal:20,max:20},facingMode:'user'}:false,
+      video:s.camera?cameraSettings:false,
       audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}
     });
     if(rec!==s){release(s);return}
@@ -506,23 +621,27 @@ async function finish(s){
     else if(item.quiet)say('Confirma o som da gravação antes de a usar.','error');
     else if(item.seconds<duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
     else say('Parte gravada · '+clock(duration));
-    message('Podes rever a gravação de '+label(s.index)+' em «Gravações»');
+    message('Carrega em Reproduzir para rever a gravação de '+label(s.index)+' no vídeo');
   }catch(e){say(e.message,'error')}
   finally{restore(s)}
 }
 record.onclick=startTake;hold.onclick=()=>rec?.paused?resumeTake():pauseTake();
 stop.onclick=()=>finish(rec);
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec?.started)pauseTake()});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)return;
+  stopFraming();
+  if(rec?.started)pauseTake();
+});
 window.addEventListener('beforeunload',event=>{
   if(rec||exporter||(!storage&&cache.size)){event.preventDefault();event.returnValue=''}
 });
-window.addEventListener('pagehide',()=>{if(rec)release(rec)});
+window.addEventListener('pagehide',()=>{stopFraming();clearPreview();if(rec)release(rec)});
 
 $('export').onclick=async()=>{
   if(busy||slots.some(t=>!t))return;
   const check=slots.flatMap((t,i)=>t.quiet||t.seconds<duration-1?[label(i)+' ('+clock(Math.round(t.seconds))+')']:[]);
   if(check.length&&!confirm('Confirma estas vozes curtas ou com pouco som antes de continuar. '+check.join(', ')+'. Os períodos em falta ficam em silêncio. Queres criar o MP4 mesmo assim?'))return;
-  busy='export';video.pause();controls();message();resetResult();
+  stopFraming();busy='export';video.pause();controls();message();resetResult();
   exporter=new AbortController();
   $('exporting').hidden=false;$('cancel-export').hidden=false;
   const advance=(q,text)=>{$('progress').value=q;$('percent').textContent=text+' '+q+'%'};

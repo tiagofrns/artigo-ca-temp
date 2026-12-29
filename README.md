@@ -11,8 +11,8 @@
 ## Como gravar
 
 1. Abre a tua ligação individual. Os links da tabela são para ensaiar e não dão acesso aos vídeos do grupo
-2. Mantém **Gravar com câmara** selecionado e carrega em **Gravar a minha parte**. Permite o acesso à câmara e ao microfone. Tens três segundos para te enquadrares no círculo
-3. Revê a gravação e escolhe **Publicar para o grupo**. Confirma em **Partilhar com o grupo**. O vídeo e a voz ficam juntos no armazenamento privado do serviço, fora do GitHub
+2. Mantém **Gravar com câmara** selecionado. Usa **Testar câmara** para te enquadrares antes de carregar em **Gravar a minha parte**. Permite o acesso à câmara e ao microfone. Tens três segundos para te enquadrares no círculo
+3. A imagem aparece no canto inferior direito do leitor assim que terminares. Usa **Reproduzir** para rever a gravação com os diapositivos e escolhe **Publicar para o grupo**. Confirma em **Partilhar com o grupo**. O vídeo e a voz ficam juntos no armazenamento privado do serviço, fora do GitHub
 4. As gravações dos outros aparecem automaticamente. Para as consultar de imediato, escolhe **Atualizar gravações**. Se houver várias versões, seleciona uma junto ao leitor. Para retirar uma versão tua, seleciona a cópia do grupo e usa **Apagar do grupo**
 5. Com as três gravações selecionadas, escolhe **Montar vídeo final**. Mantém o separador aberto até aparecer **Descarregar MP4**. O círculo no canto inferior direito acompanha a pessoa que fala e muda aos 6 e aos 12 minutos
 
