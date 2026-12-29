@@ -24,6 +24,8 @@ function message(s='',error=false){
 }
 function controls(){
   const lock=!!busy;
+  $('repo-refresh').disabled=lock||checking;
+  document.querySelectorAll('.source').forEach(el=>el.disabled=lock);
   $('folder').disabled=lock;$('invite').disabled=lock;
   [ritmo,$('scene-select'),$('prev'),$('next'),$('pause-toggle'),...document.querySelectorAll('.part-button,.actions button,.scene-button')].forEach(b=>b.disabled=lock);
   record.disabled=lock;
@@ -174,6 +176,7 @@ document.addEventListener('keydown',e=>{
   if(!busy)togglePlay()
 });
 function showPace(){
+  catalog.forEach((g,i)=>catalog[i]=[]);
   slots=parts.map((_,i)=>cache.get(slotKey(i))||null);
   video.pause();applySpeed();tabs();update();rows();controls();
 }
@@ -182,6 +185,7 @@ ritmo.onchange=()=>{
   duration=Number(ritmo.value);resetResult();showPace();
   say(duration===360?'Ritmo mais rápido · 9 s por fala':'Ritmo original · 10 s por fala');
   message('As gravações de 18 e 20 minutos são guardadas em separado.');
+  syncRemote(true);
 };
 // Só as gravações deste navegador são visíveis aqui. Uma por ritmo e por orador.
 function storageWarning(){
@@ -213,9 +217,10 @@ function resetResult(){
 }
 async function commit(i,value){
   resetResult();
-  slots[i]=value;
   const k=slotKey(i);
+  selections.delete(k);
   if(value)cache.set(k,value);else cache.delete(k);
+  slots[i]=currentItem(i);
   if(storage){
     try{
       await new Promise((ok,no)=>{
@@ -247,7 +252,7 @@ function rows(){
     const strong=document.createElement('strong');strong.textContent=label(i);
     name.append(strong,info);
     const player=document.createElement('div'),a=document.createElement('div');
-    a.className='actions';
+    a.className='actions';player.className='pick';
     if(item){
       const u=URL.createObjectURL(item.blob);urls.push(u);
       const audio=document.createElement('audio');audio.src=u;audio.controls=true;audio.preload='metadata';
@@ -256,6 +261,10 @@ function rows(){
       player.append(audio);
       const link=document.createElement('a');link.href=u;link.download=trackName(i)+'.'+ext(item.blob);
       link.textContent='Descarregar voz';a.append(link);
+      if(!item.remote){
+        const publish=document.createElement('button');publish.textContent='Publicar voz';publish.className='publish';
+        publish.onclick=()=>publication(i,item,u);a.prepend(publish);
+      }
       const file=new File([item.blob],link.download,{type:item.blob.type.split(';')[0]});
       if(navigator.canShare?.({files:[file]})){
         const share=document.createElement('button');share.textContent='Partilhar voz';
@@ -265,17 +274,18 @@ function rows(){
         };
         a.append(share);
       }
-      info.textContent=clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
+      info.textContent=(item.remote?'GitHub · ':'Local · ')+clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
       info.className=item.seconds<duration-1||item.quiet?'warning':'success';
     }else{
       info.textContent=range(i);player.innerHTML='<small>Sem gravação</small>';
     }
+    sourceSelect(i,player);
     const input=document.createElement('input');
     input.type='file';input.hidden=true;input.accept='audio/*,.webm,.ogg,.wav,.m4a,.mp4,.mp3,.flac,.aac';
     input.setAttribute('aria-label','Importar voz de '+label(i));input.dataset.part=i;
     input.onchange=()=>{const file=input.files[0];input.value='';if(file)importTake(i,file)};
     const btn=document.createElement('button');btn.textContent=item?'Substituir':'Importar voz';btn.onclick=()=>input.click();a.append(input,btn);
-    if(item){
+    if(item&&!item.remote){
       const del=document.createElement('button');del.className='delete';del.textContent='Apagar';
       del.onclick=async()=>{
         if(busy||!confirm('Apagar a gravação de '+label(i)+' deste ritmo?'))return;
@@ -309,7 +319,7 @@ async function importTake(i,file){
     const take=await inspect(file);
     if(take.seconds>duration+1)throw new Error('O áudio dura '+clock(take.seconds)+'. Neste ritmo, a parte deve ter até '+clock(duration)+'.');
     if(duration===400&&Math.abs(take.seconds-360)<.75&&!match&&!confirm('O áudio tem 6 minutos. É do ritmo de 18 minutos? Se for, cancela e muda de ritmo. Continuar com 40 segundos de silêncio no fim?')){message('Importação cancelada.');return}
-    if(slots[i]&&!confirm('Substituir a voz de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
+    if(cache.has(slotKey(i))&&!confirm('Substituir a voz local de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
     await commit(i,take);
     message(take.quiet?'O áudio parece estar em silêncio. Confirma a gravação antes de exportar.':
       take.seconds<duration-1?'Áudio importado. Faltam '+clock(Math.round(duration-take.seconds))+' para completar esta parte.':'Voz de '+label(i)+' importada.',take.quiet);
@@ -422,7 +432,7 @@ async function finish(s){
     if(!file.size)throw new Error('Não foi recebido áudio. Verifica o microfone e tenta outra vez.');
     let item;
     try{item=await inspect(file)}catch{item={blob:file,seconds:elapsed,quiet:true}}
-    if(slots[s.index]&&!confirm('Queres substituir a gravação anterior de '+label(s.index)+' pela nova, com '+clock(Math.round(item.seconds))+'? Se cancelares, a gravação anterior será mantida.')){
+    if(cache.has(slotKey(s.index))&&!confirm('Queres substituir a gravação anterior de '+label(s.index)+' pela nova, com '+clock(Math.round(item.seconds))+'? Se cancelares, a gravação anterior será mantida.')){
       say('Mantivemos a gravação anterior.');return;
     }
     await commit(s.index,item);
@@ -570,10 +580,12 @@ function applyTarget(){
   if(busy)return;
   const to=inviteTarget();
   if(!to)return;
-  if(duration!==to.duration){
+  const changed=duration!==to.duration;
+  if(changed){
     duration=to.duration;ritmo.value=String(duration);resetResult();showPace();
   }
   jump(to.index*base);
+  if(changed)syncRemote(true);
 }
 window.addEventListener('hashchange',applyTarget);
 $('invite').onclick=async()=>{
@@ -605,7 +617,7 @@ async function loadFilm(){
       video.src=url;
     });
     $('loading').hidden=true;
-    busy='';controls();say('Pronto a gravar');applyTarget();
+    busy='';controls();say('Pronto a gravar');applyTarget();syncRemote(true);
   }catch{
     $('load-text').textContent='Não foi possível carregar o vídeo.';
     $('load-progress').hidden=true;$('retry').hidden=false;
@@ -613,6 +625,125 @@ async function loadFilm(){
   }
 }
 $('retry').onclick=loadFilm;
+
+const catalog=[[],[],[]], published=new Map(), selections=new Map();
+let checking=false, refreshTime=0;
+function audioKey(f){return f.sha+':'+f.name}
+function currentItem(i){
+  const k=slotKey(i), local=cache.get(k), key=selections.get(k);
+  if(!key&&local)return local;
+  const f=catalog[i].find(f=>audioKey(f)===key)||catalog[i][0];
+  return (f?published.get(audioKey(f)):null)||local||null;
+}
+function repoStatus(text,problem=false){
+  $('repo-status').textContent=text;
+  $('repo-status').className=problem?'problem':'';
+}
+function displayRemote(){
+  const next=parts.map((_,i)=>currentItem(i));
+  if(next.some((t,i)=>t!==slots[i]))resetResult();
+  slots=next;rows();controls();
+}
+async function loadPublished(f){
+  const key=audioKey(f);
+  if(!published.has(key)){
+    const blob=await repositorioVozes.ler(f);
+    const item=await inspect(blob);
+    if(item.seconds>f.duration+1)throw new Error('Uma gravação publicada ultrapassa a duração da parte.');
+    item.remote=key;
+    published.set(key,item);
+  }
+  return published.get(key);
+}
+async function syncRemote(force=false){
+  if(checking||busy||document.hidden||!video.readyState||$('publish-dialog').open)return;
+  if(!force&&Date.now()-refreshTime<45000)return;
+  if(!force&&Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
+  const d=duration;
+  checking=true;refreshTime=Date.now();
+  $('repo-refresh').disabled=true;
+  repoStatus('A procurar vozes no GitHub…');
+  try{
+    const files=await repositorioVozes.listar(force);
+    if(duration!==d||busy||$('publish-dialog').open)return;
+    const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===d));
+    const updated=groups.some((g,i)=>g.map(audioKey).join('|')!==catalog[i].map(audioKey).join('|'));
+    const issues=[];
+    for(const [i,g] of groups.entries()){
+      if(duration!==d||busy||$('publish-dialog').open)return;
+      if(!g.length)continue;
+      const chosen=selections.get(slotKey(i));
+      const f=g.find(t=>audioKey(t)===chosen)||g[0];
+      if(!cache.has(slotKey(i))||chosen){
+        repoStatus('A obter a voz de '+label(i)+'…');
+        try{await loadPublished(f)}catch{issues.push(label(i))}
+      }
+    }
+    if(duration!==d||busy||$('publish-dialog').open)return;
+    groups.forEach((g,i)=>catalog[i]=g);
+    const n=groups.filter(g=>g.length).length;
+    if(updated||parts.some((_,i)=>slots[i]!==currentItem(i)))displayRemote();
+    if(issues.length)repoStatus('Não foi possível carregar '+issues.join(' e ')+'. Atualiza as vozes ou escolhe outra versão.',true);
+    else repoStatus('GitHub · '+n+' de 3 vozes para '+(d*3/60)+' min · '+new Date().toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}));
+  }catch(e){
+    repoStatus(e.name==='Error'?e.message:'O GitHub não respondeu. Podes gravar localmente e tentar atualizar mais tarde.',true);
+  }finally{
+    checking=false;
+    $('repo-refresh').disabled=!!busy;
+    if(duration!==d&&!busy)syncRemote(true);
+    else if(busy)repoStatus('Atualiza as vozes quando terminares.');
+  }
+}
+function sourceSelect(i,element){
+  const group=catalog[i],local=cache.get(slotKey(i));
+  if(!group.length||(!local&&group.length===1&&slots[i]?.remote))return;
+  const select=document.createElement('select');
+  select.className='source';select.setAttribute('aria-label','Escolher voz de '+label(i));
+  if(local)select.add(new Option('Usar a minha gravação local',''));
+  if(!local&&!slots[i])select.add(new Option('Escolher versão do GitHub…',''));
+  group.forEach((f,j)=>{
+    let date=f.name.match(/-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\d{3}Z\./);
+    const stamp=date?date[3]+'/'+date[2]+' · '+date[4]+':'+date[5]+':'+date[6]+' UTC':f.name;
+    const opt=new Option(group.length===1?'Usar a voz do GitHub':'GitHub · '+stamp,audioKey(f));
+    opt.title=f.name;select.add(opt);
+  });
+  select.value=slots[i]?.remote||'';
+  select.onchange=async()=>{
+    if(busy)return;
+    const f=group.find(t=>audioKey(t)===select.value);
+    busy='remote';controls();
+    try{
+      if(f){
+        message('A obter a voz de '+label(i)+'…');
+        await loadPublished(f);selections.set(slotKey(i),audioKey(f));
+      }else selections.delete(slotKey(i));
+      message('Versão de '+label(i)+' selecionada para a montagem.');
+    }catch{message('Não consegui obter esta gravação. Atualiza as vozes e tenta de novo.',true)}
+    finally{busy='';displayRemote()}
+  };
+  element.append(select);
+}
+function publication(i,item,url){
+  if(item.blob.size>repositorioVozes.MAX){
+    message('O áudio ultrapassa os 25 MiB aceites pelo envio no navegador. Grava diretamente no estúdio ou importa uma versão comprimida.',true);
+    return;
+  }
+  const stamp=new Date().toISOString().replace(/[-:.]/g,'');
+  const filename=trackName(i)+'-'+stamp+'.'+ext(item.blob);
+  $('public-title').textContent='Publicar voz de '+label(i);
+  $('public-detail').textContent='Vídeo de '+(duration*3/60)+' minutos · Áudio de '+clock(Math.round(item.seconds))+
+    (item.quiet?' · Verifica o som antes de publicar.':item.seconds<duration-1?' · A gravação está incompleta.':'');
+  $('public-file').href=url;
+  $('public-file').download=filename;
+  $('published-name').textContent=filename;
+  $('publish-dialog').showModal();
+}
+$('close-publish').onclick=()=>$('publish-dialog').close();
+$('check-publish').onclick=()=>{$('publish-dialog').close();syncRemote(true)};
+$('repo-refresh').onclick=()=>syncRemote(true);
+window.addEventListener('focus',()=>syncRemote());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRemote()});
+setInterval(()=>syncRemote(),180000);
 
 const initial=inviteTarget();
 if(initial){duration=initial.duration;ritmo.value=String(duration)}

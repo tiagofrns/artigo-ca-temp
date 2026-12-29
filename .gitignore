@@ -13,3 +13,11 @@
 *.pdf
 .env*
 .DS_Store
+!audios/CBDC-*min-*.webm
+!audios/CBDC-*min-*.ogg
+!audios/CBDC-*min-*.m4a
+!audios/CBDC-*min-*.mp4
+!audios/CBDC-*min-*.mp3
+!audios/CBDC-*min-*.wav
+!audios/CBDC-*min-*.flac
+!audios/CBDC-*min-*.aac
