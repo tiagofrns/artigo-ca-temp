@@ -1,8 +1,9 @@
-/* Leitura pública da pasta de vozes. A escrita é confirmada no próprio GitHub. */
+/* Leitura pública no GitHub. Os convites só são enviados ao serviço de gravações. */
 const repositorioVozes = (() => {
   const repo='tiagofrns/artigo-ca-temp';
   const caminho='audios';
   const api='https://api.github.com/repos/'+repo+'/contents/'+caminho+'?ref=main';
+  const service='https://vozes-cbdc-tiagofrns.bountifulwaffle512.chatgpt.site';
   const MAX=25*1024*1024;
   const tipos={webm:'audio/webm',m4a:'audio/mp4',mp4:'audio/mp4',aac:'audio/aac',mp3:'audio/mpeg',ogg:'audio/ogg',oga:'audio/ogg',wav:'audio/wav',flac:'audio/flac'};
   const nomes=['Tiago-Fernandes','Rhyan-Jackson','Pedro-Marques'];
@@ -19,10 +20,12 @@ const repositorioVozes = (() => {
     return {i,duration:360,name:nome,sha:item.sha,size:item.size,
       order:(m[3]||'')+String(m[4]||0).padStart(6,'0'),type:tipos[m[5].toLowerCase()]};
   }
-  async function listar(forcar){
+  async function listar(forcar,revision){
     if(!forcar&&ultimoIndice&&Date.now()-ultima<45000)return ultimoIndice;
     if(Date.now()<proibidoAte)throw new Error('O GitHub atingiu o limite de consultas. Tenta novamente mais tarde ou importa as vozes localmente.');
-    const r=await fetch(api,{...opcoes,cache:'no-store',signal:AbortSignal.timeout(20000)});
+    // Mantém a consulta em main para incluir também os envios manuais.
+    const url=revision ? api+'&publicacao='+encodeURIComponent(revision) : api;
+    const r=await fetch(url,{...opcoes,cache:'no-store',signal:AbortSignal.timeout(20000)});
     if(!r.ok){
       if(r.status===403||r.status===429)proibidoAte=Date.now()+180000;
       throw new Error('Não foi possível consultar a pasta do GitHub. Podes continuar a gravar e voltar a atualizar mais tarde.');
@@ -41,5 +44,24 @@ const repositorioVozes = (() => {
     if(b.size!==arquivo.size||b.size>MAX)throw new Error('O áudio mudou no GitHub. Atualiza as vozes antes de montar.');
     return new File([b],arquivo.name,{type:arquivo.type});
   }
-  return {listar,ler,MAX};
+  async function estado(){
+    const r=await fetch(service+'/api/estado',{...opcoes,cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw new Error('O serviço de publicação não respondeu');
+    const s=await r.json();
+    return {ready:s?.ready===true,revision:typeof s?.revision==='string'?s.revision:''};
+  }
+  async function publicar(parte,convite,blob){
+    const r=await fetch(service+'/api/voz',{
+      ...opcoes,method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
+      headers:{'Content-Type':'application/octet-stream','X-Convite':convite,'X-Parte':parte},
+      body:blob
+    });
+    let result={};
+    try{result=await r.json()}catch{}
+    if(!r.ok)throw new Error(typeof result.error==='string'?result.error:'Não foi possível publicar a gravação');
+    if(r.status!==201||!result.name||result.size!==blob.size||!/^[a-f0-9]{40}$/.test(result.commit)||!/^[a-f0-9]{40}$/.test(result.sha))
+      throw new Error('O serviço não confirmou o envio. Atualiza as vozes antes de voltares a tentar');
+    return result;
+  }
+  return {listar,ler,estado,publicar,MAX};
 })();

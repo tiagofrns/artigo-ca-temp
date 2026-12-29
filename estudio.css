@@ -183,6 +183,15 @@ body.gravando #transport{display:none}
 #publish-dialog li{margin:8px 0}
 #publish-dialog a{color:var(--blue);font-weight:bold;overflow-wrap:anywhere}
 #publish-dialog .tools{justify-content:flex-end;margin-top:20px}
+#publish-dialog .publish-actions{margin-top:14px}
+#publish-dialog .publish-actions button:disabled{opacity:.55;cursor:not-allowed}
+#publish-status{min-height:1.35em;margin:8px 0;color:var(--sub);font-size:14px}
+#publish-status.problem{color:#965300}
+#publish-status.success{color:#167348}
+#publish-progress{width:100%;height:7px;margin:2px 0 4px}
+#manual-upload{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+#manual-upload summary{cursor:pointer;color:var(--blue);font-weight:600}
+#manual-upload ol{margin-top:12px}
 #publish-dialog strong{font-weight:bold}
 #published-name{font-family:monospace;font-size:13px;display:block;margin:6px 0;word-break:break-all;color:var(--sub)}
 #public-warning{background:#fff5e5;padding:11px 12px;border-radius:6px;color:#764403}

@@ -1,6 +1,17 @@
 (() => {
 "use strict";
 const $=id=>document.getElementById(id);
+const ids=['tiago','rhyan','pedro'];
+let invite='',invitePart=-1;
+// Só este separador precisa do convite. A ligação pública nunca o inclui.
+function readInvite(){
+  const m=location.hash.match(/^#(tiago|rhyan|pedro)-18\/([A-Za-z0-9_-]{43})$/);
+  if(!m)return;
+  history.replaceState(null,'','#'+m[1]+'-18');
+  invitePart=ids.indexOf(m[1]);
+  invite=m[2];
+}
+readInvite();
 const data=JSON.parse($('rehearsal-data').textContent);
 const video=$('video'), record=$('record'), hold=$('hold'), stop=$('stop');
 const parts=data.parts, total=data.totalSeconds;
@@ -567,7 +578,6 @@ folderInput.onchange=()=>{
   importFolder(files).catch(()=>message('Não consegui importar a pasta. Experimenta as vozes em separado.',true));
 };
 
-const ids=['tiago','rhyan','pedro'];
 function applyTarget(){
   if(busy)return;
   // As ligações antigas continuam a abrir a pessoa certa.
@@ -577,7 +587,11 @@ function applyTarget(){
   if(m[0]!=='#'+m[1]+'-18')history.replaceState(null,'','#'+m[1]+'-18');
   jump(index*duration);
 }
-window.addEventListener('hashchange',applyTarget);
+function inviteHint(){
+  if(invite)$('advice').textContent='Ligação de '+label(invitePart)+' · A tua voz fica neste navegador até a publicares';
+}
+inviteHint();
+window.addEventListener('hashchange',()=>{readInvite();inviteHint();applyTarget()});
 $('invite').onclick=async()=>{
   if(busy)return;
   const url=new URL(location.href);
@@ -618,6 +632,9 @@ $('retry').onclick=loadFilm;
 
 const catalog=[[],[],[]], published=new Map(), selections=new Map();
 let checking=false, refreshTime=0;
+const DIRECT_MAX=12*1024*1024;
+let pendingPublication=null, publishing=false;
+let workerRevision='', checkingWorker=false;
 function audioKey(f){return f.sha+':'+f.name}
 function currentItem(i){
   const k=slotKey(i), local=cache.get(k), key=selections.get(k);
@@ -647,7 +664,7 @@ async function loadPublished(f){
   }
   return published.get(key);
 }
-async function syncRemote(force=false){
+async function syncRemote(force=false,revision=''){
   if(checking||busy||document.hidden||!video.readyState||$('publish-dialog').open)return;
   if(!force&&Date.now()-refreshTime<45000)return;
   if(!force&&Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
@@ -655,7 +672,7 @@ async function syncRemote(force=false){
   $('repo-refresh').disabled=true;
   repoStatus('A procurar vozes no GitHub…');
   try{
-    const files=await repositorioVozes.listar(force);
+    const files=await repositorioVozes.listar(force,revision);
     if(busy||$('publish-dialog').open)return;
     const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===duration));
     const updated=groups.some((g,i)=>g.map(audioKey).join('|')!==catalog[i].map(audioKey).join('|'));
@@ -671,6 +688,7 @@ async function syncRemote(force=false){
       }
     }
     if(busy||$('publish-dialog').open)return;
+    if(revision&&!issues.length)workerRevision=revision;
     groups.forEach((g,i)=>catalog[i]=g);
     const n=groups.filter(g=>g.length).length;
     if(updated||parts.some((_,i)=>slots[i]!==currentItem(i)))displayRemote();
@@ -715,25 +733,77 @@ function sourceSelect(i,element){
 }
 function publication(i,item,url){
   if(item.blob.size>repositorioVozes.MAX){
-    message('O áudio ultrapassa os 25 MiB aceites pelo envio no navegador. Grava diretamente no estúdio ou importa uma versão comprimida.',true);
+    message('O ficheiro ultrapassa os 25 MiB aceites pelo GitHub no navegador. Grava no estúdio ou importa uma versão comprimida',true);
     return;
   }
   const stamp=new Date().toISOString().replace(/[-:.]/g,'');
   const filename=trackName(i)+'-'+stamp+'.'+ext(item.blob);
+  pendingPublication={i,item};
   $('public-title').textContent='Publicar voz de '+label(i);
   $('public-detail').textContent='Vídeo de '+(duration*3/60)+' minutos · Áudio de '+clock(Math.round(item.seconds))+
     (item.quiet?' · Verifica o som antes de publicar':item.seconds<duration-1?' · Gravação incompleta':'');
   $('public-file').href=url;
   $('public-file').download=filename;
   $('published-name').textContent=filename;
+  const tooLarge=item.blob.size>DIRECT_MAX;
+  const direct=invite&&invitePart===i&&!tooLarge;
+  $('publish-status').textContent=tooLarge?'O envio direto aceita até 12 MiB. Usa o envio manual ou importa um áudio comprimido':
+    direct?'A voz ficará disponível para o grupo assim que o GitHub confirmar o envio':
+    'Para publicares sem conta GitHub, abre a ligação individual de '+label(i)+' neste navegador';
+  $('publish-status').className=direct?'':'problem';
+  $('manual-upload').open=tooLarge;
+  $('publish-progress').hidden=true;
+  $('send-voice').disabled=!direct;
+  $('send-voice').hidden=!direct;
+  $('send-voice').textContent='Publicar diretamente';
   $('publish-dialog').showModal();
 }
+async function publicarDireto(){
+  const pending=pendingPublication;
+  if(publishing||!pending||!invite||invitePart!==pending.i||pending.item.blob.size>DIRECT_MAX)return;
+  const button=$('send-voice'),status=$('publish-status'),progress=$('publish-progress');
+  publishing=true;
+  button.disabled=true;progress.hidden=false;progress.removeAttribute('value');
+  $('close-publish').disabled=true;$('manual-upload').hidden=true;
+  status.className='';status.textContent='A publicar a gravação…';
+  let result;
+  try{
+    result=await repositorioVozes.publicar(ids[pending.i],invite,pending.item.blob);
+  }catch(error){
+    status.className='problem';
+    status.textContent=error?.name==='TimeoutError'?'O envio demorou demasiado. Atualiza as vozes antes de voltares a tentar':
+      error?.name==='Error'?error.message:'Não consegui contactar o serviço. A gravação continua neste navegador';
+    button.textContent='Tentar novamente';
+    return;
+  }finally{
+    publishing=false;
+    progress.hidden=true;button.disabled=false;
+    $('close-publish').disabled=false;$('manual-upload').hidden=false;
+  }
+  $('publish-dialog').close();
+  message('Voz de '+label(pending.i)+' publicada no GitHub');
+  await syncRemote(true,result.commit);
+}
+$('publish-dialog').oncancel=e=>{if(publishing)e.preventDefault()};
+$('publish-dialog').onclose=()=>{pendingPublication=null};
 $('close-publish').onclick=()=>$('publish-dialog').close();
 $('check-publish').onclick=()=>{$('publish-dialog').close();syncRemote(true)};
+$('send-voice').onclick=publicarDireto;
 $('repo-refresh').onclick=()=>syncRemote(true);
-window.addEventListener('focus',()=>syncRemote());
+window.addEventListener('focus',()=>{checkWorkerRevision();syncRemote()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncRemote()});
 setInterval(()=>syncRemote(),180000);
+async function checkWorkerRevision(){
+  if(checkingWorker||checking||document.hidden||busy||!video.readyState||$('publish-dialog').open||Array.from(document.querySelectorAll('audio')).some(a=>!a.paused))return;
+  checkingWorker=true;
+  try{
+    const state=await repositorioVozes.estado();
+    const revision=typeof state.revision==='string'?state.revision:'';
+    if(/^[a-f0-9]{40}$/.test(revision)&&revision!==workerRevision)await syncRemote(true,revision);
+  }catch{}
+  finally{checkingWorker=false}
+}
+setInterval(checkWorkerRevision,12000);
 
 tabs();update();rows();controls();say('A preparar o vídeo…');
 loadStorage().then(loadFilm);

@@ -10,12 +10,15 @@
 
 ## Como gravar
 
-1. Abre a tua parte e clica em **Gravar a minha parte**. Permite o acesso ao microfone e aguarda três segundos
-2. Ouve os seis minutos da tua gravação. Para a partilhares, clica em **Publicar voz**, guarda o ficheiro com o nome sugerido e envia-o para a pasta [audios](audios) no GitHub
-3. Clica em **Atualizar vozes** para procurar as gravações do grupo. Se houver várias versões, escolhe a que queres usar em cada linha
-4. Com as três vozes selecionadas, clica em **Montar vídeo final** e depois em **Descarregar MP4**. Confirma o som nas passagens de palavra aos 6 e aos 12 minutos
+1. Abre a ligação individual que o Tiago te enviou. Os links da tabela servem para ensaiar. Só a ligação individual te permite publicar sem conta GitHub
+2. Clica em **Gravar a minha parte**, permite o acesso ao microfone e espera três segundos
+3. Ouve a gravação. Se quiseres partilhá-la, escolhe **Publicar voz** e confirma em **Publicar diretamente**. O áudio segue para [audios](audios)
+4. As vozes aparecem automaticamente. Para consultar a pasta de imediato, clica em **Atualizar vozes**. Se houver várias versões, escolhe uma junto ao leitor
+5. Com as três vozes selecionadas, clica em **Montar vídeo final** e depois em **Descarregar MP4**. Confirma o som nas passagens de palavra aos 6 e aos 12 minutos
 
-Qualquer pessoa pode ouvir as vozes publicadas no GitHub e podem ficar cópias no histórico do repositório. Para montar o vídeo sem publicar a voz de ninguém, usa **Importar pasta** com os três ficheiros de áudio
+Qualquer pessoa pode ouvir as vozes publicadas e podem ficar cópias no histórico do GitHub. Para montar o vídeo sem publicar a voz de ninguém, usa **Importar pasta** com os três ficheiros de áudio
+
+Guarda a tua ligação individual. Se recarregares a página, volta a abrir essa ligação no mesmo navegador para publicar a gravação local. O botão **Copiar ligação de ensaio** partilha apenas a posição no vídeo
 
 ## Artigo
 
