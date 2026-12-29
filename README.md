@@ -28,6 +28,6 @@ SNB Working Papers 3/2021
 
 ## Ficheiros do projeto
 
-O GitHub Pages serve os ficheiros de `gh-pages` e o estúdio procura as gravações em `main/audios` através da API pública do GitHub
+O GitHub Pages serve os ficheiros de `gh-pages` e o serviço consulta a pasta pública `main/audios` com acesso de leitura. O estúdio descarrega os áudios diretamente do GitHub. Se o serviço não responder, o estúdio tenta consultar a pasta através da API pública
 
 O diretório `motor` contém o módulo de exportação [@ffmpeg/core 0.12.10](https://registry.npmjs.org/@ffmpeg/core/-/core-0.12.10.tgz) de Jerome Wu e colaboradores, sob [GPL-2.0-or-later](motor/GPL-2.txt). O ficheiro ffmpeg.bin contém o binário WebAssembly comprimido com gzip. [Código e compilação do projeto de origem](https://github.com/ffmpegwasm/ffmpeg.wasm)

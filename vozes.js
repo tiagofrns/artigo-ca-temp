@@ -22,15 +22,23 @@ const repositorioVozes = (() => {
   }
   async function listar(forcar,revision){
     if(!forcar&&ultimoIndice&&Date.now()-ultima<45000)return ultimoIndice;
-    if(Date.now()<proibidoAte)throw new Error('O GitHub atingiu o limite de consultas. Tenta novamente mais tarde ou importa as vozes localmente.');
-    // Mantém a consulta em main para incluir também os envios manuais.
-    const url=revision ? api+'&publicacao='+encodeURIComponent(revision) : api;
-    const r=await fetch(url,{...opcoes,cache:'no-store',signal:AbortSignal.timeout(20000)});
-    if(!r.ok){
-      if(r.status===403||r.status===429)proibidoAte=Date.now()+180000;
-      throw new Error('Não foi possível consultar a pasta do GitHub. Podes continuar a gravar e voltar a atualizar mais tarde.');
+    // A aplicação mantém um índice comum para colegas na mesma rede.
+    // Se o serviço falhar, o estúdio continua a conseguir ler a pasta pública.
+    let items;
+    try{
+      const index=await fetch(service+'/api/vozes',{...opcoes,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+      if(index.ok)items=await index.json();
+    }catch{}
+    if(!Array.isArray(items)){
+      if(Date.now()<proibidoAte)throw new Error('O GitHub atingiu o limite de consultas. Tenta novamente mais tarde ou importa as vozes localmente.');
+      const url=revision ? api+'&publicacao='+encodeURIComponent(revision) : api;
+      const r=await fetch(url,{...opcoes,cache:'no-store',signal:AbortSignal.timeout(20000)});
+      if(!r.ok){
+        if(r.status===403||r.status===429)proibidoAte=Date.now()+180000;
+        throw new Error('Não foi possível consultar a pasta do GitHub. Podes continuar a gravar e voltar a atualizar mais tarde.');
+      }
+      items=await r.json();
     }
-    const items=await r.json();
     if(!Array.isArray(items))throw new Error('A pasta pública está indisponível.');
     ultimoIndice=items.map(arquivo).filter(Boolean).sort((a,b)=>b.order.localeCompare(a.order)||b.name.localeCompare(a.name));
     ultima=Date.now();
