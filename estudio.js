@@ -204,10 +204,14 @@ function update(now=video.currentTime){
   const n=Math.floor(half/2), scene=scenes[n];
   part=Math.floor(n/data.scenesPerPart);recordingHint();
   $('speaker').textContent=label(part);
-  $('scene-time').textContent='Cena '+pad(scene.number)+' / '+data.scenesPerPart;
+  const timed=parts[part].showTimings;
+  const number=pad(scene.number)+' / '+data.scenesPerPart;
+  $('scene-time').textContent=timed?'Slide '+number+' · '+clock(half*phraseSeconds):'Cena '+number;
   $('scene-title').textContent=scene.title;
   $('current-speech').textContent=half%2?scene.second:scene.first;
   const another=scene.number===data.scenesPerPart;
+  const nextSlide=half%2&&!another?' · Slide '+pad(scene.number+1):'';
+  document.querySelector('.upnext span').textContent=timed?'A seguir'+nextSlide+' · '+clock((half+1)*phraseSeconds):'A seguir';
   const prefix=another&&part<2?label(part+1)+' · ':'';
   $('next-speech').textContent=half%2?(rec&&another?'Fim da tua parte':prefix+(scenes[n+1]?.first||'Fim da apresentação')):scene.second;
   $('scene-select').value=String(n);
