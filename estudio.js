@@ -15,30 +15,48 @@ readInvite();
 const data=JSON.parse($('rehearsal-data').textContent);
 const video=$('video'), cameraPreview=$('camera-preview'), cameraOption=$('camera'), record=$('record'), hold=$('hold'), stop=$('stop');
 const parts=data.parts, total=data.totalSeconds;
-// Cada parte pode ter o seu próprio ritmo. A parte do Tiago usa quatro falas
-// por slide, enquanto as outras partes continuam com duas.
+const speechFields=['first','second','third','fourth','fifth','sixth','seventh','eighth'];
+// Cada slide pode ter uma duração e um número de falas próprios. O formato
+// antigo continua a funcionar através dos valores da parte como fallback.
 const partInfo=[];
 let derivedStart=0;
 for(const [index,p] of parts.entries()){
   const sceneSeconds=Number(p.sceneSeconds||data.sceneSeconds);
-  const speechKeys=Object.prototype.hasOwnProperty.call(p,'speechKeys')?p.speechKeys:
+  const defaultSpeechKeys=Object.prototype.hasOwnProperty.call(p,'speechKeys')?p.speechKeys:
     (p.scenes.some(s=>Object.prototype.hasOwnProperty.call(s,'fourth'))?['first','second','third','fourth']:
       p.scenes.some(s=>Object.prototype.hasOwnProperty.call(s,'third'))?['first','second','third']:['first','second']);
-  const cueOffsets=Array.isArray(p.cueOffsets)&&p.cueOffsets.length===speechKeys.length
-    ?p.cueOffsets.map(Number):speechKeys.map((_,i)=>sceneSeconds*i/speechKeys.length);
   const explicitDuration=Number.isFinite(Number(p.end))&&Number.isFinite(Number(p.start))?Number(p.end)-Number(p.start):
     Number(p.partSeconds||p.duration||0);
   const duration=explicitDuration>0?explicitDuration:sceneSeconds*p.scenes.length;
   const start=Number.isFinite(Number(p.start))?Number(p.start):derivedStart;
   const end=Number.isFinite(Number(p.end))?Number(p.end):start+duration;
-  const info={index,p,start,end,duration,sceneSeconds,speechKeys,cueOffsets};
+  const partCueOffsets=Array.isArray(p.cueOffsets)&&p.cueOffsets.length===defaultSpeechKeys.length
+    ?p.cueOffsets.map(Number):defaultSpeechKeys.map((_,i)=>sceneSeconds*i/defaultSpeechKeys.length);
+  const info={index,p,start,end,duration,sceneSeconds,defaultSpeechKeys,partCueOffsets,records:[]};
   partInfo.push(info);derivedStart=end;
 }
 const sceneRecords=[];
-for(const info of partInfo)for(const [index,scene] of info.p.scenes.entries())sceneRecords.push({
-  info,scene,index,flatIndex:sceneRecords.length,start:info.start+index*info.sceneSeconds,
-  end:info.start+(index+1)*info.sceneSeconds
-});
+function sceneSpeechKeys(scene,info){
+  const own=speechFields.filter(field=>Object.prototype.hasOwnProperty.call(scene,field));
+  return own.length?own:info.defaultSpeechKeys;
+}
+function sceneCueOffsets(scene,info,seconds,speechKeys){
+  const raw=Array.isArray(scene.cueOffsets)&&scene.cueOffsets.length===speechKeys.length
+    ?scene.cueOffsets:info.partCueOffsets.length===speechKeys.length?info.partCueOffsets:null;
+  const values=raw?.map(Number);
+  if(values?.every(Number.isFinite)&&values[0]===0&&values.every((value,i)=>value>=0&&value<seconds&&(i===0||value>values[i-1])))return values;
+  return speechKeys.map((_,i)=>seconds*i/speechKeys.length);
+}
+for(const info of partInfo){
+  let start=info.start;
+  for(const [index,scene] of info.p.scenes.entries()){
+    const seconds=Number.isFinite(Number(scene.duration))&&Number(scene.duration)>0?Number(scene.duration):info.sceneSeconds;
+    const speechKeys=sceneSpeechKeys(scene,info);
+    const cueOffsets=sceneCueOffsets(scene,info,seconds,speechKeys);
+    const record={info,scene,index,flatIndex:sceneRecords.length,start,end:start+seconds,duration:seconds,speechKeys,cueOffsets};
+    sceneRecords.push(record);info.records.push(record);start=record.end;
+  }
+}
 const scenes=sceneRecords.map(record=>record.scene);
 const partAt=time=>{
   const found=partInfo.find(info=>time>=info.start&&(time<info.end||info.index===partInfo.length-1));
@@ -47,11 +65,10 @@ const partAt=time=>{
 const sceneAt=time=>{
   const info=partAt(time);
   const relative=Math.max(0,Math.min(info.duration-.0001,time-info.start));
-  const index=Math.min(info.p.scenes.length-1,Math.floor(relative/info.sceneSeconds));
-  const record=sceneRecords.find(item=>item.info===info&&item.index===index);
-  const offset=Math.max(0,relative-index*info.sceneSeconds);
+  const record=info.records.find(item=>relative>=item.start-info.start&&relative<item.end-info.start)||info.records.at(-1);
+  const offset=Math.max(0,relative-(record.start-info.start));
   let speech=0;
-  for(let i=1;i<info.cueOffsets.length;i++)if(offset>=info.cueOffsets[i])speech=i;
+  for(let i=1;i<record.cueOffsets.length;i++)if(offset>=record.cueOffsets[i])speech=i;
   return {info,record,speech,offset};
 };
 const pad=n=>String(n).padStart(2,'0');
@@ -237,16 +254,14 @@ function update(now=video.currentTime){
   const t=Math.max(0,Math.min(now,maxTime));
   const location=sceneAt(t),info=location.info,sceneRecord=location.record,speech=location.speech;
   const offset=location.offset;
-  const startCue=info.cueOffsets[speech]??0;
-  const endCue=info.cueOffsets[speech+1]??info.sceneSeconds;
+  const startCue=sceneRecord.cueOffsets[speech]??0;
+  const endCue=sceneRecord.cueOffsets[speech+1]??sceneRecord.duration;
   $('time').textContent=clock(now)+' / '+clock(total);
   if(rec)$('rec-time').textContent=clock(Math.max(0,now-rec.start))+' / '+clock(rec.duration);
   $('position').value=now;
   $('position').setAttribute('aria-valuetext',clock(now));
   $('phrase').style.transform='scaleX('+Math.max(0,Math.min(1,(offset-startCue)/Math.max(.001,endCue-startCue)))+')';
-  // A cena do Tiago tem quatro falas e as outras têm duas, por isso o índice
-  // da fala não pode ser multiplicado por um número fixo. O instante de início
-  // da fala é único em toda a apresentação e evita colisões ao mudar de parte.
+  // O instante inicial identifica a fala mesmo quando o número de falas varia.
   const key=sceneRecord.start+startCue;
   if(key===prev)return;
   prev=key;
@@ -257,15 +272,15 @@ function update(now=video.currentTime){
   const number=pad(scene.number)+' / '+info.p.scenes.length;
   $('scene-time').textContent=timed?'Slide '+number+' · '+clock(sceneRecord.start+startCue):'Cena '+number;
   $('scene-title').textContent=scene.title;
-  $('current-speech').textContent=scene[info.speechKeys[speech]]||'';
-  const nextSpeech=speech+1<info.speechKeys.length;
+  $('current-speech').textContent=scene[sceneRecord.speechKeys[speech]]||'';
+  const nextSpeech=speech+1<sceneRecord.speechKeys.length;
   const nextRecord=sceneRecords[sceneRecord.flatIndex+1];
-  const nextStart=nextSpeech?sceneRecord.start+info.cueOffsets[speech+1]:nextRecord?.start;
+  const nextStart=nextSpeech?sceneRecord.start+sceneRecord.cueOffsets[speech+1]:nextRecord?.start;
   const nextSlide=nextSpeech?'':' · Slide '+pad(nextRecord?.scene.number||scene.number);
   document.querySelector('.upnext span').textContent=timed&&nextStart!=null?'A seguir'+(nextSpeech?'':nextSlide)+' · '+clock(nextStart):'A seguir';
-  if(nextSpeech)$('next-speech').textContent=scene[info.speechKeys[speech+1]]||'Fim da apresentação';
+  if(nextSpeech)$('next-speech').textContent=scene[sceneRecord.speechKeys[speech+1]]||'Fim da apresentação';
   else if(rec&&(!nextRecord||nextRecord.info.index!==rec.index))$('next-speech').textContent='Fim da tua parte';
-  else if(nextRecord)$('next-speech').textContent=(nextRecord.info.index!==info.index?label(nextRecord.info.index)+' · ':'')+(nextRecord.scene[ nextRecord.info.speechKeys[0]]||'');
+  else if(nextRecord)$('next-speech').textContent=(nextRecord.info.index!==info.index?label(nextRecord.info.index)+' · ':'')+(nextRecord.scene[nextRecord.speechKeys[0]]||'');
   else $('next-speech').textContent='Fim da apresentação';
   $('scene-select').value=String(sceneRecord.start);
   document.querySelectorAll('.scene-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===sceneRecord.flatIndex)));

@@ -8,7 +8,7 @@
 | Rhyan Jackson | 06:00 a 12:00 | [Abrir a segunda parte](https://tiagofrns.github.io/artigo-ca-temp/#rhyan-18) |
 | Pedro Marques | 12:00 a 18:00 | [Abrir a terceira parte](https://tiagofrns.github.io/artigo-ca-temp/#pedro-18) |
 
-O Tiago tem 12 slides de 30 segundos. Em cada slide, o guião avança aos 0, 7, 15 e 22 segundos. O Rhyan e o Pedro têm 20 slides de 18 segundos cada, com duas falas de 9 segundos por slide
+O Tiago tem 12 slides e 51 falas. Os tempos variam com a explicação. O exemplo dos bancos ocupa o slide 4, de 01:19 a 02:09. O Rhyan e o Pedro têm 20 slides de 18 segundos cada, com duas falas de 9 segundos por slide
 
 ## Como gravar
 
