@@ -15,17 +15,57 @@ readInvite();
 const data=JSON.parse($('rehearsal-data').textContent);
 const video=$('video'), cameraPreview=$('camera-preview'), cameraOption=$('camera'), record=$('record'), hold=$('hold'), stop=$('stop');
 const parts=data.parts, total=data.totalSeconds;
-const scenes=parts.flatMap(p=>p.scenes);
+// Cada parte pode ter o seu próprio ritmo. A parte do Tiago usa quatro falas
+// por slide, enquanto as outras partes continuam com duas.
+const partInfo=[];
+let derivedStart=0;
+for(const [index,p] of parts.entries()){
+  const sceneSeconds=Number(p.sceneSeconds||data.sceneSeconds);
+  const speechKeys=Object.prototype.hasOwnProperty.call(p,'speechKeys')?p.speechKeys:
+    (p.scenes.some(s=>Object.prototype.hasOwnProperty.call(s,'fourth'))?['first','second','third','fourth']:
+      p.scenes.some(s=>Object.prototype.hasOwnProperty.call(s,'third'))?['first','second','third']:['first','second']);
+  const cueOffsets=Array.isArray(p.cueOffsets)&&p.cueOffsets.length===speechKeys.length
+    ?p.cueOffsets.map(Number):speechKeys.map((_,i)=>sceneSeconds*i/speechKeys.length);
+  const explicitDuration=Number.isFinite(Number(p.end))&&Number.isFinite(Number(p.start))?Number(p.end)-Number(p.start):
+    Number(p.partSeconds||p.duration||0);
+  const duration=explicitDuration>0?explicitDuration:sceneSeconds*p.scenes.length;
+  const start=Number.isFinite(Number(p.start))?Number(p.start):derivedStart;
+  const end=Number.isFinite(Number(p.end))?Number(p.end):start+duration;
+  const info={index,p,start,end,duration,sceneSeconds,speechKeys,cueOffsets};
+  partInfo.push(info);derivedStart=end;
+}
+const sceneRecords=[];
+for(const info of partInfo)for(const [index,scene] of info.p.scenes.entries())sceneRecords.push({
+  info,scene,index,flatIndex:sceneRecords.length,start:info.start+index*info.sceneSeconds,
+  end:info.start+(index+1)*info.sceneSeconds
+});
+const scenes=sceneRecords.map(record=>record.scene);
+const partAt=time=>{
+  const found=partInfo.find(info=>time>=info.start&&(time<info.end||info.index===partInfo.length-1));
+  return found||partInfo[partInfo.length-1];
+};
+const sceneAt=time=>{
+  const info=partAt(time);
+  const relative=Math.max(0,Math.min(info.duration-.0001,time-info.start));
+  const index=Math.min(info.p.scenes.length-1,Math.floor(relative/info.sceneSeconds));
+  const record=sceneRecords.find(item=>item.info===info&&item.index===index);
+  const offset=Math.max(0,relative-index*info.sceneSeconds);
+  let speech=0;
+  for(let i=1;i<info.cueOffsets.length;i++)if(offset>=info.cueOffsets[i])speech=i;
+  return {info,record,speech,offset};
+};
 const pad=n=>String(n).padStart(2,'0');
 const clock=sec=>{const s=Math.floor(Math.max(0,sec)+.0001);return pad(Math.floor(s/60))+':'+pad(s%60)};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-const duration=data.partSeconds, phraseSeconds=data.sceneSeconds/2;
+const duration=data.partSeconds;
 let part=0, playing=0, prev=-1, busy='load', rec=null, frame=0, exporter=null, downloadURL='';
 let storage=null, slots=[null,null,null], urls=[];
 const cache=new Map();
+const partDuration=i=>partInfo[i]?.duration||duration;
+const partStart=i=>partInfo[i]?.start||0;
 const slotKey=i=>duration+'-'+i;
 const label=i=>data.speakers[i];
-const range=i=>clock(i*duration)+' – '+clock((i+1)*duration);
+const range=i=>clock(partStart(i))+' – '+clock(partInfo[i]?.end??((i+1)*duration));
 const trackName=i=>'CBDC-'+duration*3/60+'min-'+(i+1)+'-'+label(i).replaceAll(' ','-');
 const say=(s,cl='')=>{$('status').textContent=s.replace(/\.$/,'');$('status').className=cl};
 function message(s='',error=false){
@@ -51,9 +91,9 @@ function preview(now=video.currentTime){
     if(shown)clearPreview();
     return;
   }
-  const i=Math.min(2,Math.floor(now/duration)),offset=now-i*duration;
+  const info=partAt(now),i=info.index,offset=now-info.start;
   const item=slots[i];
-  if(!item||offset>=Math.min(duration,item.seconds)){
+  if(!item||offset>=Math.min(info.duration,item.seconds)){
     if(shown)clearPreview();
     return;
   }
@@ -128,7 +168,7 @@ cameraOption.onchange=()=>{
 };
 function recordingHint(){
   const item=slots[part];
-  $('mic-hint').textContent=rec?(rec.paused?'Gravação e vídeo em pausa':'A gravação para ao fim dos seis minutos'):
+  $('mic-hint').textContent=rec?(rec.paused?'Gravação e vídeo em pausa':'A gravação para ao fim de '+clock(rec.duration)):
     framing?'A câmara está ligada para enquadrares a imagem. Ainda não estás a gravar':
     item&&!item.camera?'Esta gravação só tem voz. Grava novamente com a câmara para apareceres no vídeo':
     item?'Carrega em Reproduzir para veres a gravação no vídeo':
@@ -164,7 +204,7 @@ function controls(){
   $('meter').hidden=!rec||rec.finishing;
   recordingHint();
   record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
-  if(!rec)$('rec-time').textContent=clock(duration);
+  if(!rec)$('rec-time').textContent=clock(partDuration(part));
 }
 function tabs(){
   $('part-tabs').replaceChildren();$('scene-select').replaceChildren();$('scene-grid').replaceChildren();
@@ -172,18 +212,19 @@ function tabs(){
     const b=document.createElement('button');b.type='button';b.className='part-button';b.dataset.part=i;
     b.innerHTML='<span class="num">'+pad(i+1)+'</span><strong></strong><small></small>';
     b.querySelector('strong').textContent=label(i);b.querySelector('small').textContent=range(i);
-    b.onclick=()=>jump(i*duration);
+    b.onclick=()=>jump(partStart(i));
     $('part-tabs').append(b);
     const group=document.createElement('optgroup');group.label=label(i);
     v.scenes.forEach((s,j)=>{
       const option=document.createElement('option');
-      option.value=i*data.scenesPerPart+j;
-      option.textContent=clock(i*duration+j*data.sceneSeconds)+'   '+s.title;
+      const record=sceneRecords.find(item=>item.info===partInfo[i]&&item.index===j);
+      option.value=String(record.start);
+      option.textContent=clock(record.start)+'   '+s.title;
       group.append(option);
       const row=document.createElement('button');row.className='scene-button';
       const title=document.createElement('strong');title.textContent=option.textContent;
       const cue=document.createElement('span');cue.textContent=s.visual;
-      row.append(title,cue);row.onclick=()=>{jump(i*duration+j*data.sceneSeconds);$('playback').scrollIntoView({block:'nearest'});};
+      row.append(title,cue);row.onclick=()=>{jump(record.start);$('playback').scrollIntoView({block:'nearest'});};
       $('scene-grid').append(row);
     });
     $('scene-select').append(group);
@@ -192,30 +233,42 @@ function tabs(){
 }
 function update(now=video.currentTime){
   preview(now);
-  const t=Math.max(0,Math.min(now,rec?(rec.index+1)*duration-.001:total-.001));
-  const half=Math.floor(t/phraseSeconds);
-  $('time').textContent=clock(now)+' / '+clock(3*duration);
-  if(rec)$('rec-time').textContent=clock(Math.max(0,now-rec.index*duration))+' / '+clock(duration);
+  const maxTime=rec?rec.start+rec.duration-.001:total-.001;
+  const t=Math.max(0,Math.min(now,maxTime));
+  const location=sceneAt(t),info=location.info,sceneRecord=location.record,speech=location.speech;
+  const offset=location.offset;
+  const startCue=info.cueOffsets[speech]??0;
+  const endCue=info.cueOffsets[speech+1]??info.sceneSeconds;
+  $('time').textContent=clock(now)+' / '+clock(total);
+  if(rec)$('rec-time').textContent=clock(Math.max(0,now-rec.start))+' / '+clock(rec.duration);
   $('position').value=now;
   $('position').setAttribute('aria-valuetext',clock(now));
-  $('phrase').style.transform='scaleX('+((t%phraseSeconds)/phraseSeconds)+')';
-  if(half===prev)return;
-  prev=half;
-  const n=Math.floor(half/2), scene=scenes[n];
-  part=Math.floor(n/data.scenesPerPart);recordingHint();
+  $('phrase').style.transform='scaleX('+Math.max(0,Math.min(1,(offset-startCue)/Math.max(.001,endCue-startCue)))+')';
+  // A cena do Tiago tem quatro falas e as outras têm duas, por isso o índice
+  // da fala não pode ser multiplicado por um número fixo. O instante de início
+  // da fala é único em toda a apresentação e evita colisões ao mudar de parte.
+  const key=sceneRecord.start+startCue;
+  if(key===prev)return;
+  prev=key;
+  const scene=sceneRecord.scene;
+  part=info.index;recordingHint();
   $('speaker').textContent=label(part);
-  const timed=parts[part].showTimings;
-  const number=pad(scene.number)+' / '+data.scenesPerPart;
-  $('scene-time').textContent=timed?'Slide '+number+' · '+clock(half*phraseSeconds):'Cena '+number;
+  const timed=info.p.showTimings;
+  const number=pad(scene.number)+' / '+info.p.scenes.length;
+  $('scene-time').textContent=timed?'Slide '+number+' · '+clock(sceneRecord.start+startCue):'Cena '+number;
   $('scene-title').textContent=scene.title;
-  $('current-speech').textContent=half%2?scene.second:scene.first;
-  const another=scene.number===data.scenesPerPart;
-  const nextSlide=half%2&&!another?' · Slide '+pad(scene.number+1):'';
-  document.querySelector('.upnext span').textContent=timed?'A seguir'+nextSlide+' · '+clock((half+1)*phraseSeconds):'A seguir';
-  const prefix=another&&part<2?label(part+1)+' · ':'';
-  $('next-speech').textContent=half%2?(rec&&another?'Fim da tua parte':prefix+(scenes[n+1]?.first||'Fim da apresentação')):scene.second;
-  $('scene-select').value=String(n);
-  document.querySelectorAll('.scene-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===n)));
+  $('current-speech').textContent=scene[info.speechKeys[speech]]||'';
+  const nextSpeech=speech+1<info.speechKeys.length;
+  const nextRecord=sceneRecords[sceneRecord.flatIndex+1];
+  const nextStart=nextSpeech?sceneRecord.start+info.cueOffsets[speech+1]:nextRecord?.start;
+  const nextSlide=nextSpeech?'':' · Slide '+pad(nextRecord?.scene.number||scene.number);
+  document.querySelector('.upnext span').textContent=timed&&nextStart!=null?'A seguir'+(nextSpeech?'':nextSlide)+' · '+clock(nextStart):'A seguir';
+  if(nextSpeech)$('next-speech').textContent=scene[info.speechKeys[speech+1]]||'Fim da apresentação';
+  else if(rec&&(!nextRecord||nextRecord.info.index!==rec.index))$('next-speech').textContent='Fim da tua parte';
+  else if(nextRecord)$('next-speech').textContent=(nextRecord.info.index!==info.index?label(nextRecord.info.index)+' · ':'')+(nextRecord.scene[ nextRecord.info.speechKeys[0]]||'');
+  else $('next-speech').textContent='Fim da apresentação';
+  $('scene-select').value=String(sceneRecord.start);
+  document.querySelectorAll('.scene-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===sceneRecord.flatIndex)));
   document.querySelectorAll('.part-button').forEach((el,i)=>el.setAttribute('aria-current',String(i===part)));
   if(!rec)record.querySelector('span').textContent=slots[part]?'Gravar novamente':'Gravar a minha parte';
 }
@@ -224,24 +277,25 @@ function showTakeStatus(){
   const take=slots[part];
   if(!take)say('Pronto a gravar');
   else if(take.quiet)say('Verifica o som da gravação','error');
-  else say((take.seconds<duration-1?'Gravação parcial':'Gravação pronta')+(take.camera?' · Câmara':'')+' · '+clock(Math.round(take.seconds)));
+  else say((take.seconds<partDuration(part)-1?'Gravação parcial':'Gravação pronta')+(take.camera?' · Câmara':'')+' · '+clock(Math.round(take.seconds)));
 }
 function jump(t){
   if(busy)return;
   stopFraming();
   video.pause();
-  const pos=Math.max(0,Math.min(total-data.sceneSeconds,t));
-  video.currentTime=pos+(pos%duration? .27:0);
-  playing=Math.floor(pos/duration);update(pos);
+  const pos=Math.max(0,Math.min(total-.001,t));
+  const info=partAt(pos);
+  video.currentTime=pos+(pos>info.start? .27:0);
+  playing=info.index;update(pos);
   showTakeStatus();
 }
 function sync(){
-  const end=(rec?rec.index+1:playing+1)*duration;
+  const end=rec?rec.start+rec.duration:partInfo[playing].end;
   if(rec?.started && !rec.finishing && video.currentTime>=end-.005){finish(rec);return;}
   if(!rec && $('pause-toggle').checked && !video.paused && !video.seeking && end<total && video.currentTime>=end){
     video.pause();video.currentTime=end;
     say('Parte '+(playing+1)+' terminada');
-    playing=Math.floor(end/duration);
+    playing=partAt(end).index;
   }
   update();
 }
@@ -261,7 +315,7 @@ video.onclick=togglePlay;
 $('position').oninput=e=>{
   if(rec)return;
   const time=Number(e.target.value);
-  playing=Math.min(2,Math.floor(time/duration));
+  playing=partAt(time).index;
   video.currentTime=time;update(time);showTakeStatus();
 };
 $('full').onclick=async()=>{
@@ -274,7 +328,7 @@ $('full').onclick=async()=>{
   } catch {say('Ecrã inteiro indisponível neste navegador.')}
 };
 function applySpeed(){
-  $('position').max=duration*3;
+  $('position').max=total;
   video.defaultPlaybackRate=1;
   video.playbackRate=1;
 }
@@ -287,7 +341,7 @@ video.onplay=()=>{
   playIcon(false);
   if(rec && (!rec.started||rec.paused||rec.finishing)){video.pause();return;}
   document.querySelectorAll('.voice audio,.voice video').forEach(a=>a.pause());
-  if(!rec){playing=Math.min(2,Math.floor(video.currentTime/duration));say('A ensaiar');}
+  if(!rec){playing=partAt(video.currentTime).index;say('A ensaiar');}
   applySpeed();cancelAnimationFrame(frame);frame=requestAnimationFrame(loop);
 };
 video.onratechange=()=>{if(Math.abs(video.playbackRate-1)>.00001) applySpeed()};
@@ -295,17 +349,23 @@ video.onpause=()=>{
   takePreview.pause();
   playIcon(true);
   if(rec?.started&&!rec.paused&&!rec.finishing){
-    if(video.currentTime>=(rec.index+1)*duration-.04||video.ended)finish(rec);
+    if(video.currentTime>=rec.start+rec.duration-.04||video.ended)finish(rec);
     else pauseTake();
   } else if(!rec&&$('status').textContent==='A ensaiar')say('Em pausa');
 };
-video.onseeking=()=>{if(!rec)playing=Math.min(2,Math.floor(video.currentTime/duration));update()};
+video.onseeking=()=>{if(!rec)playing=partAt(video.currentTime).index;update()};
 video.ontimeupdate=sync;
 video.onended=()=>{if(rec)finish(rec);else{say('Fim da apresentação');update()}};
 video.onerror=()=>{say('Não foi possível abrir o vídeo. Verifica a ligação e atualiza a página.','error');if(rec)finish(rec)};
-$('scene-select').onchange=e=>jump(Number(e.target.value)*data.sceneSeconds);
-$('prev').onclick=()=>jump((Number($('scene-select').value)-1)*data.sceneSeconds);
-$('next').onclick=()=>jump((Number($('scene-select').value)+1)*data.sceneSeconds);
+$('scene-select').onchange=e=>jump(Number(e.target.value));
+$('prev').onclick=()=>{
+  const n=sceneRecords.findIndex(item=>String(item.start)===$('scene-select').value);
+  jump(sceneRecords[Math.max(0,n-1)].start);
+};
+$('next').onclick=()=>{
+  const n=sceneRecords.findIndex(item=>String(item.start)===$('scene-select').value);
+  jump(sceneRecords[Math.min(sceneRecords.length-1,n+1)].start);
+};
 document.addEventListener('keydown',e=>{
   if(e.code!=='Space'||e.repeat||e.target!==document.body)return;
   e.preventDefault();
@@ -379,6 +439,7 @@ function rows(){
   urls.forEach(s=>URL.revokeObjectURL(s));urls=[];
   parts.forEach((p,i)=>{
     const item=slots[i],line=document.createElement('div');
+    const limit=partDuration(i);
     line.className='voice';
     const name=document.createElement('div'),info=document.createElement('small');
     const strong=document.createElement('strong');strong.textContent=label(i);
@@ -408,8 +469,8 @@ function rows(){
         };
         a.append(share);
       }
-      info.textContent=(item.remote?(item.camera?'Grupo · ':'GitHub · '):'Local · ')+(item.camera?'Câmara · ':'')+clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<duration-1?'Incompleta':'Pronta');
-      info.className=item.seconds<duration-1||item.quiet?'warning':'success';
+      info.textContent=(item.remote?(item.camera?'Grupo · ':'GitHub · '):'Local · ')+(item.camera?'Câmara · ':'')+clock(Math.round(item.seconds))+' · '+(item.quiet?'Verificar o som':item.seconds<limit-1?'Incompleta':'Pronta');
+      info.className=item.seconds<limit-1||item.quiet?'warning':'success';
     }else{
       info.textContent=range(i);player.innerHTML='<small>Sem gravação</small>';
     }
@@ -480,17 +541,18 @@ async function inspect(blob){
 async function importTake(i,file){
   if(busy)return;
   const match=file.name.match(/^CBDC-(18|20)min-([123])-/i);
-  if(match && (Number(match[1])!==3*duration/60||Number(match[2])!==i+1)){
+  if(match && (Number(match[1])!==total/60||Number(match[2])!==i+1)){
     message(Number(match[1])!==total/60?'Escolhe a gravação feita para o vídeo de 18 minutos':'Importa este ficheiro na linha de '+label(Number(match[2])-1),true);return;
   }
   busy='import';controls();message('A verificar a gravação de '+label(i)+'…');
   try{
     const take=await inspect(file);
-    if(take.seconds>duration+1)throw new Error('A gravação dura '+clock(take.seconds)+'. Cada pessoa tem até '+clock(duration)+'.');
+    const limit=partDuration(i);
+    if(take.seconds>limit+1)throw new Error('A gravação dura '+clock(take.seconds)+'. Cada pessoa tem até '+clock(limit)+'.');
     if(cache.has(slotKey(i))&&!confirm('Substituir a voz local de '+label(i)+' pelo ficheiro escolhido?')){message('Mantivemos a gravação anterior.');return}
     await commit(i,take);
     message(take.quiet?'O áudio parece estar em silêncio. Confirma a gravação antes de exportar.':
-      take.seconds<duration-1?'Gravação importada. Faltam '+clock(Math.round(duration-take.seconds))+' para completar esta parte.':'Gravação de '+label(i)+' importada.',take.quiet);
+      take.seconds<limit-1?'Gravação importada. Faltam '+clock(Math.round(limit-take.seconds))+' para completar esta parte.':'Gravação de '+label(i)+' importada.',take.quiet);
   }catch(e){message(e.name==='EncodingError'?'O navegador não conseguiu ler o áudio. Experimenta WebM, MP3, M4A ou WAV.':e.message,true)}
   finally{busy='';controls()}
 }
@@ -504,8 +566,8 @@ function release(s){
 function restore(s){
   if(rec!==s)return;
   rec=null;busy='';$('count').hidden=true;
-  video.pause();video.muted=false;video.currentTime=s.index*duration;
-  prev=-1;update(s.index*duration);controls();
+  video.pause();video.muted=false;video.currentTime=s.start;
+  prev=-1;update(s.start);controls();
 }
 function cancelTake(s,why){
   if(rec!==s)return;
@@ -540,9 +602,9 @@ async function startTake(){
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('Este navegador não permite gravar aqui. Abre a página no Chrome ou importa o áudio.','error');return}
   if(video.error||!video.readyState){say('O vídeo ainda não está disponível. Verifica a ligação e atualiza a página.','error');return}
   video.pause();stopFraming();clearPreview();message();
-  const s={index:part, chunks:[], started:false, paused:false,finishing:false,camera:cameraOption.checked};
+  const s={index:part,start:partStart(part),duration:partDuration(part),chunks:[], started:false, paused:false,finishing:false,camera:cameraOption.checked};
   busy='record';rec=s;
-  video.muted=true;video.currentTime=s.index*duration;applySpeed();prev=-1;update(s.index*duration);
+  video.muted=true;video.currentTime=s.start;applySpeed();prev=-1;update(s.start);
   controls();say(s.camera?'A pedir acesso à câmara e ao microfone…':'A pedir acesso ao microfone…');
   try{
     try{s.ac=new AudioContext();s.ac.resume().catch(()=>{});}catch{}
@@ -607,7 +669,7 @@ async function finish(s){
   if(!s||s!==rec||s.finishing)return;
   if(!s.started){cancelTake(s,s.problem?'O microfone foi desligado.':'');return}
   s.finishing=true;video.pause();controls();say('A guardar a gravação…');
-  const elapsed=video.currentTime-s.index*duration;
+  const elapsed=video.currentTime-s.start;
   if(s.mr.state!=='inactive')s.mr.stop();
   await s.done;
   release(s);
@@ -623,8 +685,8 @@ async function finish(s){
     await commit(s.index,item);
     if(s.problem)say('Um dispositivo desligou-se. Guardámos a gravação disponível','error');
     else if(item.quiet)say('Confirma o som da gravação antes de a usar.','error');
-    else if(item.seconds<duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
-    else say('Parte gravada · '+clock(duration));
+    else if(item.seconds<s.duration-1)say('Gravação parcial · '+clock(Math.round(item.seconds)));
+    else say('Parte gravada · '+clock(s.duration));
     message('Carrega em Reproduzir para rever a gravação de '+label(s.index)+' no vídeo');
   }catch(e){say(e.message,'error')}
   finally{restore(s)}
@@ -643,7 +705,7 @@ window.addEventListener('pagehide',()=>{stopFraming();clearPreview();if(rec)rele
 
 $('export').onclick=async()=>{
   if(busy||slots.some(t=>!t))return;
-  const check=slots.flatMap((t,i)=>t.quiet||t.seconds<duration-1?[label(i)+' ('+clock(Math.round(t.seconds))+')']:[]);
+  const check=slots.flatMap((t,i)=>t.quiet||t.seconds<partDuration(i)-1?[label(i)+' ('+clock(Math.round(t.seconds))+')']:[]);
   if(check.length&&!confirm('Confirma estas vozes curtas ou com pouco som antes de continuar. '+check.join(', ')+'. Os períodos em falta ficam em silêncio. Queres criar o MP4 mesmo assim?'))return;
   stopFraming();busy='export';video.pause();controls();message();resetResult();
   exporter=new AbortController();
@@ -737,10 +799,11 @@ async function importFolder(files){
       message('A verificar a voz de '+label(i)+'…');
       try{
         const t=await inspect(file);
-        if(t.seconds>duration+1){problems.push(label(i)+' ultrapassa '+clock(duration)+'.');continue}
+        const limit=partDuration(i);
+        if(t.seconds>limit+1){problems.push(label(i)+' ultrapassa '+clock(limit)+'.');continue}
         selected.push([i,t]);
         if(t.quiet)problems.push('Verifica o volume de '+label(i)+'.');
-        if(t.seconds<duration-1)problems.push('A gravação de '+label(i)+' está incompleta.');
+        if(t.seconds<limit-1)problems.push('A gravação de '+label(i)+' está incompleta.');
       }catch{problems.push('Não foi possível ler a voz de '+label(i)+'.')}
     }
     for(const [i,t] of selected)await commit(i,t);
@@ -764,7 +827,7 @@ function applyTarget(){
   if(!m)return;
   const index=ids.indexOf(m[1]);
   if(m[0]!=='#'+m[1]+'-18')history.replaceState(null,'','#'+m[1]+'-18');
-  jump(index*duration);
+  jump(partStart(index));
 }
 function inviteHint(){
   if(invite)$('advice').textContent='Ligação de '+label(invitePart)+' · Só quem tem uma ligação individual pode ver os vídeos do grupo';
@@ -838,7 +901,7 @@ async function loadPublished(f){
   if(!published.has(key)){
     const blob=await repositorioVozes.ler(f,invite);
     const item=await inspect(blob);
-    if(item.seconds>f.duration+1)throw new Error('Uma gravação publicada ultrapassa a duração da parte.');
+    if(item.seconds>partDuration(f.i)+1)throw new Error('Uma gravação publicada ultrapassa a duração da parte.');
     if(f.camera)item.camera=true;
     item.remote=key;
     published.set(key,item);
@@ -862,7 +925,7 @@ async function syncRemote(force=false,revision='',cameraIndex){
     const privadas=grupo.status==='fulfilled'?grupo.value.files:anteriores.filter(f=>f.camera);
     const files=[...privadas,...publicas].sort((a,b)=>b.order.localeCompare(a.order)||b.name.localeCompare(a.name));
     if(busy||$('publish-dialog').open)return;
-    const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===duration));
+    const groups=parts.map((_,i)=>files.filter(f=>f.i===i&&f.duration===partDuration(i)));
     const updated=groups.some((g,i)=>g.map(audioKey).join('|')!==catalog[i].map(audioKey).join('|'));
     const issues=[];
     for(const [i,g] of groups.entries()){
@@ -941,7 +1004,7 @@ function publication(i,item,url){
     'Quem tiver uma das três ligações individuais pode ver e descarregar a tua imagem e a tua voz. O vídeo fica fora do GitHub':
     'Qualquer pessoa poderá ouvir ou descarregar esta gravação. Mesmo que a apagues, pode ficar uma cópia no histórico do GitHub';
   $('public-detail').textContent=(camera?'Câmara e microfone':'Só voz')+' · '+clock(Math.round(item.seconds))+
-    (item.quiet?' · Verifica o som antes de publicar':item.seconds<duration-1?' · Gravação incompleta':'');
+    (item.quiet?' · Verifica o som antes de publicar':item.seconds<partDuration(i)-1?' · Gravação incompleta':'');
   if(camera)$('public-file').removeAttribute('href');else $('public-file').href=url;
   $('public-file').download=filename;
   $('published-name').textContent=filename;
