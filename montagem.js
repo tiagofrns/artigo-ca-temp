@@ -71,9 +71,9 @@ async function montarNoWorker({wasm, video, vozes, duracao, capitulos, camaras})
 // A imagem é mantida na memória para evitar pedidos à rede durante a gravação.
 let videoBase;
 async function prepararVideo(indicar) {
-  const response=await fetch('./video/CBDC-18-min.mp4?v=6');
+  const response=await fetch('./video/CBDC-18-min.mp4?v=7');
   if(!response.ok)throw new Error('Não foi possível descarregar o vídeo.');
-  const size=Number(response.headers.get('Content-Length'))||28511920;
+  const size=Number(response.headers.get('Content-Length'))||29192702;
   const reader=response.body.getReader(), chunks=[];
   let bytes=0;
   while(true){
