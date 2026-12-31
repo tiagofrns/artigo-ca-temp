@@ -3,15 +3,35 @@
 const $=id=>document.getElementById(id);
 const ids=['tiago','rhyan','pedro'];
 let invite='',invitePart=-1;
-// Só este separador precisa do convite. A ligação pública nunca o inclui.
-function readInvite(){
-  const m=location.hash.match(/^#(tiago|rhyan|pedro)-18\/([A-Za-z0-9_-]{43})$/);
-  if(!m)return;
-  history.replaceState(null,'','#'+m[1]+'-18');
-  invitePart=ids.indexOf(m[1]);
-  invite=m[2];
+const inviteSlot='artigo-ca-temp/convite-18';
+function parseInvite(hash){
+  try{hash=decodeURIComponent(hash).trim()}catch{return null}
+  const m=hash.match(/^#(tiago|rhyan|pedro)-18\/([A-Za-z0-9_-]{43})\/?$/);
+  return m?{index:ids.indexOf(m[1]),value:m[2]}:null;
 }
-readInvite();
+function setInvite(entry){
+  invitePart=entry.index;invite=entry.value;
+  const role=ids[invitePart];
+  // A ligação de ensaio continua pública. Só esta entrada no histórico
+  // pode recuperar o convite temporário deste separador após um refresh.
+  history.replaceState({cbdcSpeaker:role},'','#'+role+'-18');
+  try{sessionStorage.setItem(inviteSlot,role+'/'+invite)}catch{}
+}
+function readInvite(loading=false){
+  const entry=parseInvite(location.hash);
+  if(entry){setInvite(entry);return true}
+  if(!loading)return false;
+  const role=history.state?.cbdcSpeaker;
+  if(!ids.includes(role)||location.hash!=='#'+role+'-18')return false;
+  try{
+    const saved=sessionStorage.getItem(inviteSlot);
+    if(!saved?.startsWith(role+'/'))return false;
+    const entry=parseInvite(location.hash+saved.slice(role.length));
+    if(entry){invitePart=entry.index;invite=entry.value;return true}
+  }catch{}
+  return false;
+}
+readInvite(true);
 const data=JSON.parse($('rehearsal-data').textContent);
 const video=$('video'), cameraPreview=$('camera-preview'), cameraOption=$('camera'), record=$('record'), hold=$('hold'), stop=$('stop');
 const parts=data.parts, total=data.totalSeconds;
@@ -848,7 +868,15 @@ function inviteHint(){
   if(invite)$('advice').textContent='Ligação de '+label(invitePart)+' · Só quem tem uma ligação individual pode ver os vídeos do grupo';
 }
 inviteHint();
-window.addEventListener('hashchange',()=>{readInvite();inviteHint();applyTarget();syncRemote(true)});
+window.addEventListener('hashchange',()=>{
+  const changed=readInvite();
+  inviteHint();
+  if($('publish-dialog').open){
+    if(changed&&pendingPublication&&!publishing)publicationAccess();
+    return;
+  }
+  applyTarget();syncRemote(true);
+});
 $('invite').onclick=async()=>{
   if(busy)return;
   const url=new URL(location.href);
@@ -1023,12 +1051,20 @@ function publication(i,item,url){
   if(camera)$('public-file').removeAttribute('href');else $('public-file').href=url;
   $('public-file').download=filename;
   $('published-name').textContent=filename;
+  publicationAccess();
+  $('publish-dialog').showModal();
+}
+function publicationAccess(){
+  const {i,item,camera}=pendingPublication;
   const tooLarge=item.blob.size>(camera?repositorioVozes.MAX_CAM:DIRECT_MAX);
   const direct=invite&&invitePart===i&&!tooLarge;
+  $('invite-url').value='';
+  $('invite-recovery').hidden=!!direct||tooLarge;
   $('publish-status').textContent=tooLarge?
     (camera?'O vídeo ultrapassa os 40 MiB. Grava no estúdio ou importa um vídeo mais pequeno':'O envio direto aceita até 12 MiB. Usa o envio manual ou importa um áudio comprimido'):
     direct?(camera?'A imagem vai aparecer num círculo no canto inferior direito':'A voz ficará disponível para o grupo assim que o GitHub confirmar o envio'):
-    'Para publicares, abre a ligação individual de '+label(i)+' neste navegador';
+    (invite?'Estás a usar a ligação de '+label(invitePart)+'. ':'')+
+    'Cola aqui a ligação individual de '+label(i)+'. Podes continuar sem sair da página nem voltar a gravar';
   $('publish-status').className=direct?'':'problem';
   $('manual-upload').hidden=camera;
   $('manual-upload').open=!camera&&tooLarge;
@@ -1036,8 +1072,28 @@ function publication(i,item,url){
   $('send-voice').disabled=!direct;
   $('send-voice').hidden=!direct;
   $('send-voice').textContent=camera?'Partilhar com o grupo':'Publicar diretamente';
-  $('publish-dialog').showModal();
 }
+$('invite-recovery').onsubmit=event=>{
+  event.preventDefault();
+  if(!pendingPublication||publishing)return;
+  const field=$('invite-url'),i=pendingPublication.i;
+  let entry=null;
+  try{
+    const url=new URL(field.value.trim());
+    if(url.origin==='https://tiagofrns.github.io'&&/^\/artigo-ca-temp\/(?:index\.html)?$/.test(url.pathname))
+      entry=parseInvite(url.hash);
+  }catch{}
+  field.value='';
+  if(!entry||entry.index!==i){
+    $('publish-status').textContent=entry?
+      'Essa ligação é de '+label(entry.index)+'. Usa a de '+label(i):
+      'Copia a ligação completa de '+label(i)+' da mensagem original, incluindo o código depois de #'+ids[i]+'-18/';
+    field.focus();
+    return;
+  }
+  setInvite(entry);inviteHint();publicationAccess();
+  $('send-voice').focus();
+};
 async function publicarDireto(){
   const pending=pendingPublication;
   if(publishing||!pending||!invite||invitePart!==pending.i||pending.item.blob.size>(pending.camera?repositorioVozes.MAX_CAM:DIRECT_MAX))return;
@@ -1051,6 +1107,13 @@ async function publicarDireto(){
     result=await repositorioVozes.publicar(ids[pending.i],invite,pending.item.blob,pending.camera);
   }catch(error){
     status.className='problem';
+    if(error.status===403){
+      status.textContent='O serviço não reconheceu a ligação de '+label(pending.i)+'. Cola a ligação individual original para tentar de novo';
+      $('invite-recovery').hidden=false;
+      $('send-voice').hidden=true;
+      $('invite-url').focus();
+      return;
+    }
     status.textContent=error?.name==='TimeoutError'?'O envio demorou demasiado. Atualiza as vozes antes de voltares a tentar':
       error?.name==='Error'?error.message:'Não consegui contactar o serviço. A gravação continua neste navegador';
     button.textContent='Tentar novamente';
@@ -1065,7 +1128,7 @@ async function publicarDireto(){
   await syncRemote(true,result.commit);
 }
 $('publish-dialog').oncancel=e=>{if(publishing)e.preventDefault()};
-$('publish-dialog').onclose=()=>{pendingPublication=null};
+$('publish-dialog').onclose=()=>{pendingPublication=null;$('invite-url').value=''};
 $('close-publish').onclick=()=>$('publish-dialog').close();
 $('check-publish').onclick=()=>{$('publish-dialog').close();syncRemote(true)};
 $('send-voice').onclick=publicarDireto;

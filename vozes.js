@@ -59,7 +59,7 @@ const repositorioVozes = (() => {
     if(!r.ok){
       let detail;
       try{detail=await r.json()}catch{}
-      throw new Error(typeof detail?.error==='string'?detail.error:'Não foi possível aceder à gravação privada');
+      throw Object.assign(new Error(typeof detail?.error==='string'?detail.error:'Não foi possível aceder à gravação privada'),{status:r.status});
     }
     return r;
   }
@@ -112,7 +112,7 @@ const repositorioVozes = (() => {
     });
     let result={};
     try{result=await r.json()}catch{}
-    if(!r.ok)throw new Error(typeof result.error==='string'?result.error:'Não foi possível publicar a gravação');
+    if(!r.ok)throw Object.assign(new Error(typeof result.error==='string'?result.error:'Não foi possível publicar a gravação'),{status:r.status});
     if(r.status!==201||!result.name||result.size!==blob.size||!/^[a-f0-9]{40}$/.test(result.commit)||!/^[a-f0-9]{40}$/.test(result.sha))
       throw new Error('O serviço não confirmou o envio. Atualiza as vozes antes de voltares a tentar');
     return result;
