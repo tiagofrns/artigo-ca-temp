@@ -18,6 +18,10 @@ O Tiago tem 12 slides e 51 falas. Os tempos variam com a explicação. O exemplo
 4. As gravações dos outros aparecem automaticamente. Para as consultar de imediato, escolhe **Atualizar gravações**. Se houver várias versões, seleciona uma junto ao leitor. Para retirar uma versão tua, seleciona a cópia do grupo e usa **Apagar do grupo**
 5. Com as três gravações selecionadas, escolhe **Montar vídeo final**. Mantém o separador aberto até aparecer **Descarregar MP4**. O círculo no canto inferior direito acompanha a pessoa que fala e muda aos 6 e aos 12 minutos
 
+Durante a gravação, a fala atual aparece centrada no topo do ecrã, junto à câmara, com a fala seguinte logo abaixo para manteres o olhar perto da objetiva.
+
+Para gravares aos poucos, marca **Gravar cada slide separadamente** antes de carregar em **Gravar a partir deste slide**. A gravação continua automaticamente pelos slides seguintes, sem nova contagem; cada slide fica guardado à parte neste navegador. Podes usar **Parar no fim do slide** para acabares no slide atual, **Terminar** para parares de imediato, ou repetir só os slides que quiseres. Os botões numerados na secção **Gravações** permitem saltar entre slides e os slides em falta ficam em silêncio na montagem final. Para **Descarregar** ou **Publicar** uma parte gravada por slides, grava todos os slides com câmara (ou todos só com voz); o estúdio junta-os automaticamente num único ficheiro
+
 Se desmarcares a câmara, podes gravar só a voz. A opção **Publicar voz** continua a enviar esse áudio para o [repositório público](audios), onde qualquer pessoa o pode ouvir e descarregar. Para uma montagem sem envios, usa **Importar pasta** com as três gravações
 
 Guarda a tua ligação individual em privado. Qualquer pessoa com uma das três ligações pode ver e descarregar as gravações do grupo. Se recarregares a página, volta a abrir a tua ligação no mesmo navegador. O botão **Copiar ligação de ensaio** partilha apenas a posição no vídeo
