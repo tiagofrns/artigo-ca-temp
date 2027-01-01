@@ -234,16 +234,17 @@ body.gravando #transport{display:none}
 .slide-chip:hover:enabled{color:var(--blue);border-color:var(--blue)}
 .scene-button.recorded strong::after{content:' ✓';color:var(--green)}
 
-/* Teleprompter durante a gravação: texto centrado junto ao topo, perto da câmara */
-#teleprompter{display:none}
-body.gravando #teleprompter{display:block;position:fixed;z-index:30;top:clamp(6px,1.2vh,16px);left:50%;transform:translateX(-50%);width:min(940px,calc(100vw - 28px));padding:12px 24px 11px;text-align:center;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 34px #0002;pointer-events:none}
+/* Teleprompter: texto centrado junto ao topo, perto da câmara, sempre visível */
+#teleprompter{width:min(940px,100%);margin:0 auto 18px;padding:12px 24px 11px;text-align:center;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 10px #0001}
+body.gravando #teleprompter{position:fixed;z-index:30;top:clamp(6px,1.2vh,16px);left:50%;transform:translateX(-50%);width:min(940px,calc(100vw - 28px));box-shadow:0 10px 34px #0002;pointer-events:none}
 #tp-meta{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--sub);margin-bottom:3px}
 #tp-now{font-size:clamp(21px,2.25vw,33px);line-height:1.27;letter-spacing:-.2px;font-weight:600;color:var(--text)}
 #tp-next{font-size:clamp(14px,1.2vw,17px);line-height:1.3;color:var(--sub);margin-top:5px}
 #tp-next:empty{display:none}
-body.gravando .script .now,body.gravando .script .beat,body.gravando .script .upnext{display:none}
+.script .now,.script .beat,.script .upnext{display:none}
 @media(max-width:800px){
- body.gravando #teleprompter{top:4px;width:calc(100vw - 16px);padding:10px 14px 9px;border-radius:10px}
+ #teleprompter{margin-bottom:12px;padding:10px 14px 9px;border-radius:10px}
+ body.gravando #teleprompter{top:4px;width:calc(100vw - 16px)}
  #tp-now{font-size:19px}
  #tp-next{font-size:13px}
 }
