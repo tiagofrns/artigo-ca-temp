@@ -410,7 +410,6 @@ function update(now=video.currentTime){
   const endCue=sceneRecord.cueOffsets[speech+1]??sceneRecord.duration;
   $('time').textContent=clock(now)+' / '+clock(total);
   $('tp-time').textContent=clock(now)+' / '+clock(total);
-  $('tp-progress-fill').style.transform='scaleX('+Math.max(0,Math.min(1,now/Math.max(1,total))) +')';
   if(rec){
     const segmentStart=rec.separate&&rec.scene?rec.scene.start:rec.start;
     const segmentDuration=rec.separate&&rec.scene?rec.scene.duration:rec.duration;
